@@ -179,8 +179,8 @@ def test_listen_bounds():
 
 def test_say(bridge):
     client, state, _ = bridge
-    res = audio.say(client, "Bonjour Anthony", "fr-FR")
-    assert res["spoken"] is True and state.said == ["Bonjour Anthony"]
+    res = audio.say(client, "Bonjour tout le monde", "fr-FR")
+    assert res["spoken"] is True and state.said == ["Bonjour tout le monde"]
 
 
 def test_say_rejects_empty():

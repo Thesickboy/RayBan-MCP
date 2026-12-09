@@ -23,4 +23,6 @@ setup(
     package_data={"cli_anything.rayban": ["skills/*.md", "README.md", "tests/TEST.md"]},
     include_package_data=True,
     python_requires=">=3.10",
+    license="MIT",
+    url="https://github.com/Thesickboy/RayBan-MCP",
 )

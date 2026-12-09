@@ -1,86 +1,342 @@
 # RayBan-MCP
 
-Connecter des lunettes **Ray-Ban Meta** à Claude (ou à n'importe quel agent) :
-voir ce que tu vois, écouter, parler dans les lunettes.
+**Give Claude (or any AI agent) eyes, ears and a voice through your Ray-Ban Meta glasses.**
+
+[Français](README.fr.md) · [Bridge protocol](docs/bridge-protocol.md) · [Agent skill](skills/cli-anything-rayban/SKILL.md)
+
+Ask Claude *"what am I looking at?"*, *"listen for 10 seconds"* or *"tell me in my glasses when…"*,
+and it uses the camera, microphone and speakers of your glasses.
 
 ```
-Lunettes ──BT + WiFi──> iPhone : app « RayBan Bridge » (SDK Meta Wearables 1.1.0)
-                                   │  HTTP sur le WiFi local (docs/bridge-protocol.md)
-                                   ▼
-PC : cli-anything-rayban (harnais CLI-Anything) ──> serveur MCP « rayban » ──> Claude
+ Ray-Ban Meta ──Bluetooth + Wi-Fi──▶ iPhone: "RayBan Bridge" app (Meta Wearables DAT SDK)
+                                        │  small HTTP API on your local Wi-Fi
+                                        ▼
+ PC: cli-anything-rayban (CLI)  ──▶  MCP server "rayban"  ──▶  Claude Code / Claude Desktop / any MCP client
 ```
 
-| Dossier | Contenu |
-|---|---|
-| `ios/` | App iPhone pont (Swift/SwiftUI), projet XcodeGen |
-| `rayban/agent-harness/` | CLI `cli-anything-rayban` + serveur MCP + faux pont + tests |
-| `skills/cli-anything-rayban/SKILL.md` | Skill pour agents (format CLI-Anything) |
-| `docs/bridge-protocol.md` | Contrat HTTP iPhone ↔ PC |
-| `.github/workflows/` | Compilation iOS sur Mac GitHub + tests Python |
+> ⚠️ **Status: early / experimental.** The PC side (CLI + MCP server) is fully tested against a
+> mock bridge. The iOS app is built by GitHub Actions and is still being validated on real
+> hardware. Issues and pull requests are very welcome.
 
-## Ce qui marche selon ton compte Apple
+> Not affiliated with, endorsed by, or sponsored by Meta Platforms or Ray-Ban / EssilorLuxottica.
+> "Ray-Ban" and "Meta" are trademarks of their respective owners.
 
-Le SDK Meta fait passer la **caméra** par le WiFi des lunettes, ce qui exige la
-capacité iOS « Hotspot Configuration ». Apple ne la donne **qu'aux comptes
-développeur payants** (99 €/an).
+---
 
-| Fonction | Apple ID gratuit (Sideloadly, 7 jours) | Apple Developer Program |
+## Table of contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Free vs paid Apple account](#free-vs-paid-apple-account)
+- [Setup](#setup)
+- [Usage](#usage)
+- [Try it without glasses (mock bridge)](#try-it-without-glasses-mock-bridge)
+- [Privacy and security](#privacy-and-security)
+- [Troubleshooting](#troubleshooting)
+- [Project layout](#project-layout)
+- [Development](#development)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Credits](#credits)
+- [License](#license)
+
+---
+
+## Features
+
+| Capability | MCP tool | CLI |
 |---|---|---|
-| Parler dans les lunettes (`say`) | ✓ | ✓ |
-| Écouter le micro + transcription (`listen`) | ✓ (Bluetooth HFP) | ✓ |
-| Photo / flux vidéo (`photo`, `snapshot`) | ✗ `camera_unavailable` | ✓ |
+| Take a photo with the glasses camera (returned to the model as an image) | `glasses_look` | `camera photo` |
+| Start / stop the live video stream | `glasses_stream` | `camera stream start\|stop` |
+| Grab the latest frame of the stream (fast) | `glasses_snapshot` | `camera snapshot` |
+| Record the glasses microphone + speech-to-text (on the iPhone) | `glasses_listen` | `audio listen` |
+| Speak text through the glasses speakers (text-to-speech) | `glasses_say` | `audio say` |
+| Health check with a list of problems to fix | `glasses_status` | `status` |
 
-## Mise en route
+Photos (JPEG) and recordings (WAV) are also saved on your computer.
 
-### 1. Compiler l'app iPhone (sans Mac)
+## How it works
 
-Pousse ce dépôt sur GitHub : l'action **iOS — compiler l'app RayBan Bridge**
-tourne sur un Mac de GitHub et produit l'artefact `RayBanBridge-ipa`.
+Meta offers no cloud API for the glasses. The official way in is the
+[Meta Wearables Device Access Toolkit (DAT)](https://wearables.developer.meta.com/docs/develop/dat/getting-started-toolkit/),
+a **mobile** SDK. So the project has three parts:
 
-### 2. Installer sur l'iPhone depuis Windows
+1. **`ios/` – RayBan Bridge**: a small SwiftUI app built on DAT 1.1.0. It talks to the glasses
+   (camera over the glasses' Wi-Fi, microphone and speakers over Bluetooth HFP) and exposes a
+   token-protected HTTP API on port `8790` of your local network. The contract is in
+   [`docs/bridge-protocol.md`](docs/bridge-protocol.md).
+2. **`rayban/agent-harness/` – `cli-anything-rayban`**: a Python CLI that follows the
+   [CLI-Anything](https://github.com/HKUDS/CLI-Anything) conventions (`--json` everywhere,
+   interactive REPL, `SKILL.md`), so any agent that can run shell commands can drive the glasses.
+3. **`cli-anything-rayban-mcp`**: an MCP server (stdio) built on the same core, for Claude Code,
+   Claude Desktop or any other MCP client.
 
-1. Installe [Sideloadly](https://sideloadly.io) et iTunes (version Apple, pas Store).
-2. Branche l'iPhone en USB, ouvre Sideloadly, glisse `RayBanBridge.ipa`, entre ton Apple ID.
-3. Sur l'iPhone : Réglages > Général > VPN et gestion de l'appareil > faire confiance.
-4. Active le **mode développeur iOS** (Réglages > Confidentialité > Mode développeur) si demandé.
+Since the bridge speaks plain HTTP, you can also call it from your own scripts, Home Assistant,
+n8n, and so on.
 
-Avec un Apple ID gratuit, l'app expire au bout de 7 jours : refais l'étape 2.
+## Requirements
 
-### 3. Préparer Meta AI (une fois)
+- Ray-Ban Meta glasses supported by the Meta Wearables Device Access Toolkit, up to date and
+  paired with the **Meta AI** app.
+- An **iPhone** on iOS 17.2 or later. Android is not supported yet (see [Roadmap](#roadmap)).
+- A computer (Windows, macOS or Linux) with **Python 3.10+**, on the **same Wi-Fi** as the iPhone.
+- A **GitHub account** to build the app with GitHub Actions (free). **No Mac needed.**
+- To install the app: [Sideloadly](https://sideloadly.io) (Windows / macOS) or Xcode, and an Apple ID.
 
-Dans l'app **Meta AI** : Réglages > Infos de l'app > tape 5 fois sur le numéro de
-version > active **Mode développeur**. Lunettes à jour et connectées.
+## Free vs paid Apple account
 
-### 4. Dans RayBan Bridge
+DAT streams the camera over the glasses' own Wi-Fi, which needs the iOS **Hotspot Configuration**
+and **Access Wi-Fi Information** capabilities. Apple only grants them to members of the paid
+[Apple Developer Program](https://developer.apple.com/programs/) (see Apple's
+[capability table](https://developer.apple.com/help/account/reference/supported-capabilities-ios)).
 
-1. « Connecter les lunettes » (ouvre Meta AI, accepte, revient).
-2. « Autoriser la caméra » et « Autoriser micro + reconnaissance vocale ».
-3. Note l'**URL** et le **jeton** affichés (bouton « Copier la commande… »).
-4. Laisse l'app **ouverte au premier plan**.
+| Feature | Free Apple ID (re-sign every 7 days) | Apple Developer Program |
+|---|---|---|
+| Speak in the glasses (`say`) | ✅ | ✅ |
+| Microphone + transcription (`listen`) | ✅ (Bluetooth HFP) | ✅ |
+| Photo / video stream (`look`, `snapshot`, `stream`) | ❌ returns `camera_unavailable` | ✅ |
 
-### 5. Côté PC
+## Setup
 
-```powershell
-cd B:\RayBan-MCP
-.venv\Scripts\cli-anything-rayban config set --url http://<ip-iphone>:8790 --token <jeton>
-.venv\Scripts\cli-anything-rayban status
-.venv\Scripts\cli-anything-rayban audio say "Bonjour"
-claude mcp add rayban --scope user -- B:\RayBan-MCP\.venv\Scripts\cli-anything-rayban-mcp.exe
+### 1. Build the iPhone app (no Mac needed)
+
+1. **Fork** this repository.
+2. In your fork, open the **Actions** tab and enable workflows if GitHub asks.
+3. Run **"iOS — compiler l'app RayBan Bridge"** (*Run workflow*). It also runs on every push that
+   touches `ios/`.
+4. When it is green, download the **`RayBanBridge-ipa`** artifact and unzip it to get
+   `RayBanBridge.ipa`.
+
+The workflow runs on a GitHub-hosted macOS runner with Xcode 26.4+ (required by DAT). It generates
+the Xcode project with [XcodeGen](https://github.com/yonaskolb/XcodeGen) from `ios/project.yml`,
+builds without signing, then packages an ad-hoc signed IPA that Sideloadly re-signs with your
+Apple ID.
+
+> Have a Mac? `brew install xcodegen && cd ios && xcodegen generate`, open
+> `RayBanBridge.xcodeproj`, pick your team and run it on your iPhone.
+
+### 2. Install it on your iPhone
+
+With **Sideloadly** (Windows or macOS):
+
+1. Install Sideloadly. On Windows, also install iTunes and iCloud **from Apple's website**
+   (not the Microsoft Store versions).
+2. Plug the iPhone in over USB and trust the computer.
+3. Drag `RayBanBridge.ipa` into Sideloadly, enter your Apple ID, click **Start**.
+4. On the iPhone: *Settings › General › VPN & Device Management*, then trust your Apple ID.
+5. If iOS asks, turn on *Settings › Privacy & Security › Developer Mode* and restart.
+
+With a free Apple ID the app expires after **7 days**: repeat step 3 (your settings are kept).
+
+### 3. Turn on developer mode in the Meta AI app
+
+DAT is a developer preview: third-party apps can only connect when developer mode is on.
+
+1. Open **Meta AI** › *Settings* › *App info*.
+2. Tap the **version number 5 times**.
+3. Turn on **Developer mode**.
+
+Keep the glasses firmware and the Meta AI app up to date.
+
+### 4. Pair the glasses in RayBan Bridge
+
+The app's interface is in French for now; the labels are given with a translation.
+
+1. Tap **« Connecter les lunettes »** (*connect glasses*). Meta AI opens: approve, and you come back.
+2. Tap **« Autoriser la caméra des lunettes »** (*allow camera*, paid account only) and
+   **« Autoriser micro + reconnaissance vocale »** (*allow microphone + speech recognition*).
+3. Note the **URL** (`http://<iphone-ip>:8790`) and the **token** shown on screen.
+   **« Copier la commande de configuration »** copies the ready-to-paste command.
+4. Check that everything works with **« Dire « Le pont fonctionne » »** (says a test sentence in the glasses).
+5. **Keep the app open in the foreground** (it keeps the screen awake on its own).
+
+### 5. Install the CLI and MCP server on your computer
+
+```bash
+git clone https://github.com/Thesickboy/RayBan-MCP.git
+cd RayBan-MCP
+python -m venv .venv
+# Windows: .venv\Scripts\activate      macOS / Linux: source .venv/bin/activate
+pip install -e "rayban/agent-harness[mcp]"
+
+cli-anything-rayban config set --url http://192.168.1.20:8790 --token YOUR_TOKEN
+cli-anything-rayban status
+cli-anything-rayban audio say "Hello from my computer"
 ```
 
-Ensuite, dans Claude : « regarde ce que je vois », « écoute 10 secondes », « dis-moi
-dans les lunettes… ».
+`status` tells you exactly what is missing (bridge unreachable, glasses not registered or not
+connected, camera permission, …).
 
-## Essayer sans iPhone
+### 6. Connect it to Claude
 
-```powershell
-.venv\Scripts\python -m cli_anything.rayban.tests.mock_bridge --token test
-.venv\Scripts\cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
+**Claude Code**
+
+```bash
+# Windows (adjust the path to your clone)
+claude mcp add rayban --scope user -- C:\path\to\RayBan-MCP\.venv\Scripts\cli-anything-rayban-mcp.exe
+# macOS / Linux
+claude mcp add rayban --scope user -- /path/to/RayBan-MCP/.venv/bin/cli-anything-rayban-mcp
 ```
 
-## Limites connues
+**Claude Desktop** (or any MCP client using the same format), in `claude_desktop_config.json`:
 
-- L'app doit rester au premier plan (iOS suspend le serveur et coupe la caméra en arrière-plan).
-- SDK Meta en *developer preview* : mode développeur Meta AI obligatoire, rien de publiable.
-- L'app iPhone n'a jamais été compilée en local (pas de Mac) : la première compilation
-  GitHub Actions peut remonter des erreurs Swift à corriger.
+```json
+{
+  "mcpServers": {
+    "rayban": {
+      "command": "C:\\path\\to\\RayBan-MCP\\.venv\\Scripts\\cli-anything-rayban-mcp.exe",
+      "env": {
+        "RAYBAN_BRIDGE_URL": "http://192.168.1.20:8790",
+        "RAYBAN_BRIDGE_TOKEN": "YOUR_TOKEN",
+        "RAYBAN_LANG": "en-US"
+      }
+    }
+  }
+}
+```
+
+The `env` block is optional if you already ran `config set`.
+
+Then just ask: *"Look through my glasses and tell me what you see"*, *"Listen for 10 seconds and
+sum it up"*, *"Say 'meeting in 5 minutes' in my glasses"*.
+
+## Usage
+
+### MCP tools
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `glasses_status` | none | Bridge, registration, device, stream and audio state, plus problems |
+| `glasses_look` | `timeout_s` (default 15) | The photo as an image, with its saved path and size |
+| `glasses_snapshot` | none | Latest stream frame as an image (the stream must be running) |
+| `glasses_stream` | `action` `start`/`stop`, `resolution` `low`/`medium`/`high`, `fps` 2/7/15/24/30 | Stream state |
+| `glasses_listen` | `seconds` 1–60, `lang` (e.g. `en-US`), `source` `auto`/`glasses`/`bluetooth` | Transcript and saved WAV path |
+| `glasses_say` | `text` (≤ 2000 chars), `lang`, `rate` 0–1 | Duration and audio route |
+
+The server instructs the model never to take a photo or listen unless the user asks.
+
+### CLI
+
+```bash
+cli-anything-rayban                          # interactive REPL
+cli-anything-rayban status
+cli-anything-rayban camera photo             # saves a JPEG, prints path and size
+cli-anything-rayban camera stream start --resolution medium --fps 15
+cli-anything-rayban camera snapshot
+cli-anything-rayban camera stream stop
+cli-anything-rayban audio listen -s 5 --lang en-US
+cli-anything-rayban audio say "Hello" --lang en-US
+cli-anything-rayban --json camera photo      # machine-readable output for agents
+```
+
+Global options: `--json`, `--url`, `--token`, `--timeout`. Every command has `--help`.
+On error the exit code is `2`; with `--json` the error is printed as
+`{"error": {"code": "...", "message": "..."}}`.
+
+### Configuration
+
+Precedence: command-line options › environment variables › config file › defaults.
+
+| Setting | `config set` option | Env variable | Default |
+|---|---|---|---|
+| Bridge URL | `--url` | `RAYBAN_BRIDGE_URL` | none (required) |
+| Token | `--token` | `RAYBAN_BRIDGE_TOKEN` | none (required) |
+| Captures folder | `--captures-dir` | `RAYBAN_CAPTURES_DIR` | `~/.cli-anything-rayban/captures` |
+| Speech language | `--lang` | `RAYBAN_LANG` | `fr-FR` |
+| Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
+
+`cli-anything-rayban config show` prints the effective values and where each comes from (token
+masked). `config test` checks the connection.
+
+## Try it without glasses (mock bridge)
+
+A complete fake bridge is included. It implements the whole protocol, generates images and returns
+a fixed transcript.
+
+```bash
+pip install -e "rayban/agent-harness[mcp,test]"
+python -m cli_anything.rayban.tests.mock_bridge --token test
+# in another terminal
+cli-anything-rayban --url http://127.0.0.1:8790 --token test status
+cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
+```
+
+`--no-camera` simulates a free Apple account (no camera); `--realtime` makes `listen` and `say`
+take real time.
+
+## Privacy and security
+
+- Everything stays on your **local network**: glasses → iPhone → your computer. The project runs no
+  server of its own. Speech recognition uses Apple's `SFSpeechRecognizer`, which may send audio to
+  Apple depending on the language and device.
+- Every route except `GET /v1/ping` requires the **bearer token** shown in the app (tap
+  « Nouveau jeton » to change it). Traffic is plain HTTP: only use it on a network you trust and
+  never expose port 8790 to the internet.
+- The MCP server tells the model not to take photos or record unless you ask.
+- Respect the people around you and your local laws on recording.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `unreachable` | Same Wi-Fi? App open in the foreground? Right IP? Some routers block traffic between devices ("client / AP isolation"). |
+| `unauthorized` | The token changed: copy it again from the app. |
+| `not_registered` | Tap « Connecter les lunettes » and approve in Meta AI. Is Meta AI developer mode on? |
+| `no_device` | Glasses off, in their case, or not connected to the iPhone. |
+| `camera_unavailable` | Free Apple ID (no Hotspot capability), or the glasses' Wi-Fi link failed. |
+| `permission_denied` | Allow camera / microphone / speech recognition in the app or in iOS Settings. |
+| Empty transcript | Set `lang` to the language you speak, and check with `status` that the audio route is the glasses. |
+| App stops opening after a week | The free Apple ID signature expired: reinstall with Sideloadly. |
+| iOS build fails in Actions | Download the `build-log` artifact and open an issue with the `error:` lines. |
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `ios/` | RayBan Bridge iPhone app (Swift / SwiftUI, XcodeGen `project.yml`) |
+| `rayban/agent-harness/` | `cli-anything-rayban` package: CLI, MCP server, mock bridge, tests |
+| `skills/cli-anything-rayban/SKILL.md` | Skill file for agents (CLI-Anything format) |
+| `docs/bridge-protocol.md` | HTTP contract between the iPhone and the computer |
+| `.github/workflows/ios.yml` | Builds the IPA on a GitHub macOS runner |
+| `.github/workflows/python.yml` | Runs the Python tests on Ubuntu and Windows |
+
+## Development
+
+```bash
+pip install -e "rayban/agent-harness[mcp,test]"
+cd rayban/agent-harness
+python -m pytest                              # unit + end-to-end tests against the mock bridge
+RAYBAN_E2E_REAL=1 python -m pytest -k real    # optional: against real glasses
+```
+
+Writing another client or bridge? Implement [`docs/bridge-protocol.md`](docs/bridge-protocol.md).
+The mock (`rayban/agent-harness/cli_anything/rayban/tests/mock_bridge.py`) is a reference
+implementation of the server side.
+
+## Roadmap
+
+- [ ] First validation of the iOS app on real glasses
+- [ ] English interface for the iOS app
+- [ ] Android bridge (DAT also exists for Android)
+- [ ] Continuous listening / wake word
+- [ ] Short video clips
+- [ ] Bridge discovery over Bonjour (no IP to type)
+- [ ] HTTPS between the bridge and the computer
+
+## Contributing
+
+Bug reports, test results with your glasses model and pull requests are welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md). Code comments and messages are in French for now; English
+contributions are fine.
+
+## Credits
+
+- [Meta Wearables Device Access Toolkit](https://github.com/meta/meta-wearables-dat-ios), used under
+  its own license and pulled in as a Swift package (not redistributed here).
+- [HKUDS/CLI-Anything](https://github.com/HKUDS/CLI-Anything) for the CLI conventions and the REPL skin.
+- [Model Context Protocol](https://modelcontextprotocol.io) Python SDK.
+
+## License
+
+[MIT](LICENSE) for the code in this repository. The Meta SDK keeps its own license and terms.

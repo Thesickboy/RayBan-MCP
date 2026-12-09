@@ -10,7 +10,8 @@ Lunettes ─BT/WiFi─> iPhone (app RayBan Bridge, SDK Meta) ─HTTP WiFi─> ce
 ## Installer
 
 ```powershell
-cd B:\RayBan-MCP
+git clone https://github.com/Thesickboy/RayBan-MCP.git
+cd RayBan-MCP
 python -m venv .venv
 .venv\Scripts\pip install -e "rayban/agent-harness[mcp,test]"
 ```
@@ -40,7 +41,7 @@ cli-anything-rayban audio say "Bonjour"
 ## Brancher sur Claude Code (MCP)
 
 ```powershell
-claude mcp add rayban --scope user -- B:\RayBan-MCP\.venv\Scripts\cli-anything-rayban-mcp.exe
+claude mcp add rayban --scope user -- C:\chemin\vers\RayBan-MCP\.venv\Scripts\cli-anything-rayban-mcp.exe
 ```
 
 Outils exposés : `glasses_status`, `glasses_look`, `glasses_snapshot`,

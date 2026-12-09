@@ -1,3 +1,5 @@
+# Copied from HKUDS/CLI-Anything (https://github.com/HKUDS/CLI-Anything),
+# licensed under the Apache License 2.0. Unmodified except for this header.
 """cli-anything REPL Skin — Unified terminal interface for all CLI harnesses.
 
 Copy this file into your CLI package at:
