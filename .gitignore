@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest-tmp/
+.pytest_cache/
+build/
+dist/
+# iOS (projet généré par XcodeGen en CI)
+ios/*.xcodeproj/
+ios/build/
+ios/Payload/
+*.ipa
+.DS_Store

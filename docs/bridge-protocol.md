@@ -1,0 +1,92 @@
+# Protocole du pont RayBan Bridge (v1)
+
+Contrat HTTP entre l'app iPhone **RayBan Bridge** (qui parle aux lunettes via le
+SDK Meta Wearables Device Access Toolkit) et tout client sur le réseau local
+(la CLI `cli-anything-rayban`, le serveur MCP, ou n'importe quel autre outil).
+
+L'app iPhone est le **serveur**. Elle affiche à l'écran son adresse
+(`http://192.168.x.y:8790`) et un **jeton** à recopier côté PC.
+
+## Généralités
+
+- Base : `http://<ip-iphone>:8790/v1`
+- Authentification : en-tête `Authorization: Bearer <jeton>` sur toutes les
+  routes sauf `GET /v1/ping`. Jeton absent ou faux → `401`.
+- Erreurs : code HTTP non-2xx + corps JSON
+  `{"error": {"code": "<code_machine>", "message": "<phrase lisible>"}}`
+- Codes d'erreur connus :
+
+| code | HTTP | sens |
+|---|---|---|
+| `unauthorized` | 401 | jeton absent ou faux |
+| `not_registered` | 409 | l'app n'est pas enregistrée auprès de Meta AI |
+| `no_device` | 409 | aucune paire de lunettes connectée |
+| `permission_denied` | 403 | permission caméra / micro refusée dans Meta AI |
+| `camera_unavailable` | 409 | la caméra ne peut pas démarrer (WiFi des lunettes, capacité Hotspot absente…) |
+| `no_frame` | 409 | pas encore d'image dans le flux |
+| `busy` | 409 | une capture est déjà en cours |
+| `timeout` | 504 | les lunettes n'ont pas répondu à temps |
+| `bad_request` | 400 | paramètre invalide |
+| `internal` | 500 | autre erreur (message = description du SDK) |
+
+## Routes
+
+### `GET /v1/ping` (sans jeton)
+`200 {"app": "rayban-bridge", "protocol": 1}` — sert à vérifier qu'on parle bien au pont.
+
+### `GET /v1/status`
+```json
+{
+  "app": "rayban-bridge",
+  "protocol": 1,
+  "version": "0.1.0",
+  "registration": "registered | available | registering | unavailable",
+  "device": {"connected": true, "name": "Ray-Ban Meta"},
+  "session": "idle | starting | started | paused | stopping | stopped | none",
+  "stream": {"state": "stopped | waitingForDevice | starting | streaming | paused | stopping",
+              "resolution": "low | medium | high", "fps": 15,
+              "last_frame_age_ms": 120},
+  "camera_available": true,
+  "audio_route": "glasses | phone | other"
+}
+```
+
+### `POST /v1/stream/start`
+Corps optionnel : `{"resolution": "low|medium|high", "fps": 2|7|15|24|30}`
+(défaut `medium`, `15`). Démarre la session et le flux caméra si besoin.
+Idempotent : renvoie `200 {"stream": {...}}` même si le flux tournait déjà.
+
+### `POST /v1/stream/stop`
+Arrête le flux (la session reste ouverte). Idempotent. `200 {"stream": {...}}`.
+
+### `GET /v1/frame`
+Dernière image du flux. `200` `Content-Type: image/jpeg`, en-têtes
+`X-Frame-Age-Ms`, `X-Width`, `X-Height`. `409 no_frame` si le flux ne tourne pas.
+
+### `POST /v1/photo`
+Corps optionnel : `{"timeout_s": 15}`. Prend une photo (capture pendant le flux ;
+le pont démarre le flux tout seul s'il était arrêté, puis le laisse dans son état
+d'origine). `200` `Content-Type: image/jpeg`, en-têtes `X-Width`, `X-Height`.
+
+### `POST /v1/listen`
+Corps : `{"seconds": 5, "lang": "fr-FR", "transcribe": true, "source": "auto|glasses|bluetooth"}`
+- `seconds` : 1 à 60.
+- `source` :
+  - `glasses` / `bluetooth` : micro des lunettes, vues comme casque Bluetooth (HFP)
+    de l'iPhone — c'est ce que fait l'exemple officiel `CameraAccess` de Meta, et ça
+    marche sans la capacité Hotspot. Erreur `no_device` si aucun micro Bluetooth ;
+  - `auto` (défaut) : micro des lunettes s'il est là, sinon micro de l'iPhone
+    (`source` vaut alors `phone` dans la réponse).
+- La transcription est faite sur l'iPhone (reconnaissance vocale d'Apple).
+
+Réponse `200` :
+```json
+{"transcript": "texte reconnu", "lang": "fr-FR", "source": "bluetooth",
+ "seconds": 5.0, "sample_rate": 16000, "audio_wav_b64": "<WAV mono 16 bits en base64>"}
+```
+
+### `POST /v1/say`
+Corps : `{"text": "Bonjour", "lang": "fr-FR", "rate": 0.5}`.
+Lit le texte à voix haute (synthèse vocale iOS), le son sort dans les lunettes
+quand elles sont la sortie audio active. Répond **une fois la phrase finie** :
+`200 {"spoken": true, "duration_s": 1.4, "audio_route": "glasses"}`.

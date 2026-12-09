@@ -1,0 +1,158 @@
+import Foundation
+import Network
+
+/// Requête HTTP/1.1 minimale.
+struct HTTPRequest: Sendable {
+  let method: String
+  let path: String
+  let headers: [String: String]  // clés en minuscules
+  let body: Data
+
+  func json() -> [String: Any]? {
+    guard !body.isEmpty else { return [:] }
+    return (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+  }
+
+  /// Analyse un tampon ; nil si la requête n'est pas encore complète.
+  static func parse(_ buffer: Data) -> HTTPRequest? {
+    let sep = Data("\r\n\r\n".utf8)
+    guard let headEnd = buffer.range(of: sep) else { return nil }
+    guard let head = String(data: buffer[buffer.startIndex..<headEnd.lowerBound], encoding: .utf8)
+    else { return nil }
+    var lines = head.components(separatedBy: "\r\n")
+    let requestLine = lines.removeFirst().split(separator: " ")
+    guard requestLine.count >= 2 else { return nil }
+    var headers: [String: String] = [:]
+    for line in lines {
+      guard let colon = line.firstIndex(of: ":") else { continue }
+      let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+      let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+      headers[key] = value
+    }
+    let length = Int(headers["content-length"] ?? "0") ?? 0
+    let bodyStart = headEnd.upperBound
+    guard buffer.count - (bodyStart - buffer.startIndex) >= length else { return nil }
+    let body = buffer[bodyStart..<(bodyStart + length)]
+    var path = String(requestLine[1])
+    if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
+    return HTTPRequest(method: String(requestLine[0]).uppercased(), path: path,
+                       headers: headers, body: Data(body))
+  }
+}
+
+struct HTTPResponse: Sendable {
+  var status: Int
+  var contentType: String
+  var body: Data
+  var headers: [String: String] = [:]
+
+  static func json(_ status: Int, _ object: Any) -> HTTPResponse {
+    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+    return HTTPResponse(status: status, contentType: "application/json", body: data)
+  }
+
+  static func error(_ failure: BridgeFailure) -> HTTPResponse {
+    .json(failure.status, ["error": ["code": failure.code, "message": failure.message]])
+  }
+
+  func serialize() -> Data {
+    let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+                  404: "Not Found", 409: "Conflict", 500: "Internal Server Error",
+                  504: "Gateway Timeout"][status] ?? "Status"
+    var head = "HTTP/1.1 \(status) \(reason)\r\n"
+    head += "Content-Type: \(contentType)\r\n"
+    head += "Content-Length: \(body.count)\r\n"
+    head += "Connection: close\r\n"
+    for (k, v) in headers { head += "\(k): \(v)\r\n" }
+    head += "\r\n"
+    var out = Data(head.utf8)
+    out.append(body)
+    return out
+  }
+}
+
+/// Serveur HTTP local (une requête par connexion, `Connection: close`).
+final class HTTPServer: @unchecked Sendable {
+  typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
+
+  private let port: UInt16
+  private let handler: Handler
+  private let queue = DispatchQueue(label: "rayban.http")
+  private var listener: NWListener?
+  var onStateChange: (@Sendable (String) -> Void)?
+
+  init(port: UInt16, handler: @escaping Handler) {
+    self.port = port
+    self.handler = handler
+  }
+
+  func start() throws {
+    let params = NWParameters.tcp
+    params.allowLocalEndpointReuse = true
+    guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+    let listener = try NWListener(using: params, on: nwPort)
+    listener.stateUpdateHandler = { [weak self] state in
+      switch state {
+      case .ready: self?.onStateChange?("en écoute sur le port \(self?.port ?? 0)")
+      case .failed(let error): self?.onStateChange?("échec : \(error.localizedDescription)")
+      case .cancelled: self?.onStateChange?("arrêté")
+      default: break
+      }
+    }
+    listener.newConnectionHandler = { [weak self] connection in
+      self?.accept(connection)
+    }
+    listener.start(queue: queue)
+    self.listener = listener
+  }
+
+  func stop() {
+    listener?.cancel()
+    listener = nil
+  }
+
+  private func accept(_ connection: NWConnection) {
+    connection.start(queue: queue)
+    receive(on: connection, buffer: Data())
+  }
+
+  private func receive(on connection: NWConnection, buffer: Data) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
+      [weak self] data, _, isComplete, error in
+      guard let self else { return }
+      var buffer = buffer
+      if let data { buffer.append(data) }
+      if let request = HTTPRequest.parse(buffer) {
+        let handler = self.handler
+        Task {
+          let response = await handler(request)
+          connection.send(content: response.serialize(), completion: .contentProcessed { _ in
+            connection.cancel()
+          })
+        }
+      } else if isComplete || error != nil || buffer.count > 2_000_000 {
+        connection.cancel()
+      } else {
+        self.receive(on: connection, buffer: buffer)
+      }
+    }
+  }
+}
+
+/// Adresse IPv4 WiFi (en0) de l'iPhone.
+func currentWiFiAddress() -> String? {
+  var address: String?
+  var ifaddr: UnsafeMutablePointer<ifaddrs>?
+  guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+  defer { freeifaddrs(ifaddr) }
+  for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+    let iface = ptr.pointee
+    guard iface.ifa_addr.pointee.sa_family == UInt8(AF_INET),
+          String(cString: iface.ifa_name) == "en0" else { continue }
+    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+    getnameinfo(iface.ifa_addr, socklen_t(iface.ifa_addr.pointee.sa_len), &host,
+                socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+    address = String(cString: host)
+  }
+  return address
+}

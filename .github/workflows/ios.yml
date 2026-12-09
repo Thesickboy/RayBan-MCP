@@ -1,0 +1,68 @@
+name: iOS — compiler l'app RayBan Bridge
+
+# Compile l'app iPhone sur un Mac de GitHub (pas besoin de Mac chez soi) et
+# publie une IPA à installer depuis Windows avec Sideloadly.
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choisir Xcode 26.4 ou plus récent (exigé par le SDK Meta)
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Xcode retenu : $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Générer le projet Xcode (XcodeGen)
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Compiler (sans signature)
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project RayBanBridge.xcodeproj -scheme RayBanBridge \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Empaqueter l'IPA
+        run: |
+          cd ios
+          APP=build/Build/Products/Release-iphoneos/RayBanBridge.app
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          # Signature ad hoc avec les entitlements, pour que Sideloadly sache
+          # quelles capacités demander (Hotspot / WiFi info = compte payant).
+          if [ -d Payload/RayBanBridge.app/Frameworks ]; then
+            find Payload/RayBanBridge.app/Frameworks -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) \
+              -exec codesign -f -s - {} \;
+          fi
+          codesign -f -s - --entitlements RayBanBridge/RayBanBridge.entitlements Payload/RayBanBridge.app
+          codesign -d --entitlements - Payload/RayBanBridge.app || true
+          zip -qry RayBanBridge.ipa Payload
+          ls -la RayBanBridge.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RayBanBridge-ipa
+          path: ios/RayBanBridge.ipa
+          retention-days: 30
+
+      - name: Journal de compilation (en cas d'échec)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ios/build.log

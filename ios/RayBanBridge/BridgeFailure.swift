@@ -1,0 +1,52 @@
+import Foundation
+
+/// Erreur du protocole (docs/bridge-protocol.md).
+struct BridgeFailure: Error, Sendable {
+  let status: Int
+  let code: String
+  let message: String
+
+  static let unauthorized = BridgeFailure(status: 401, code: "unauthorized",
+                                          message: "Jeton absent ou invalide.")
+  static let notRegistered = BridgeFailure(
+    status: 409, code: "not_registered",
+    message: "App non enregistrée auprès de Meta AI : appuie sur « Connecter les lunettes » dans l'app.")
+  static let noDevice = BridgeFailure(
+    status: 409, code: "no_device",
+    message: "Aucune paire de lunettes connectée (branches ouvertes ? Meta AI connecté ?).")
+  static let noFrame = BridgeFailure(status: 409, code: "no_frame",
+                                     message: "Le flux caméra ne tourne pas (POST /v1/stream/start).")
+  static let busy = BridgeFailure(status: 409, code: "busy", message: "Une capture est déjà en cours.")
+  static let cameraPermission = BridgeFailure(
+    status: 403, code: "permission_denied",
+    message: "Permission caméra non accordée : appuie sur « Autoriser la caméra » dans l'app.")
+  static let micPermission = BridgeFailure(
+    status: 403, code: "permission_denied",
+    message: "Micro ou reconnaissance vocale refusés : Réglages iOS > RayBan Bridge.")
+
+  static func cameraUnavailable(_ detail: String) -> BridgeFailure {
+    BridgeFailure(status: 409, code: "camera_unavailable",
+                  message: "Caméra indisponible : \(detail). Si l'app est signée avec un Apple ID "
+                    + "gratuit, la capacité Hotspot manque et seul l'audio fonctionne.")
+  }
+  static func timeout(_ what: String) -> BridgeFailure {
+    BridgeFailure(status: 504, code: "timeout", message: "Délai dépassé : \(what).")
+  }
+  static func badRequest(_ what: String) -> BridgeFailure {
+    BridgeFailure(status: 400, code: "bad_request", message: what)
+  }
+  static func internalError(_ error: Error) -> BridgeFailure {
+    if let f = error as? BridgeFailure { return f }
+    return BridgeFailure(status: 500, code: "internal", message: error.localizedDescription)
+  }
+}
+
+/// Attend qu'une condition devienne vraie (sondage toutes les 100 ms).
+@MainActor
+func waitUntil(timeout: TimeInterval, _ what: String, _ condition: () -> Bool) async throws {
+  let deadline = Date().addingTimeInterval(timeout)
+  while !condition() {
+    if Date() > deadline { throw BridgeFailure.timeout(what) }
+    try await Task.sleep(nanoseconds: 100_000_000)
+  }
+}

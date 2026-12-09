@@ -1,0 +1,328 @@
+"""cli-anything-rayban : piloter des lunettes Ray-Ban Meta depuis la ligne de commande.
+
+Les lunettes sont jointes via l'app iPhone « RayBan Bridge » (SDK Meta Wearables
+Device Access Toolkit), voir docs/bridge-protocol.md.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import sys
+
+import click
+
+from cli_anything.rayban import __version__
+from cli_anything.rayban.core import audio as audio_core
+from cli_anything.rayban.core import camera as camera_core
+from cli_anything.rayban.core import config as config_core
+from cli_anything.rayban.core import device as device_core
+from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
+
+CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def get_cfg(ctx: click.Context) -> dict:
+    return config_core.resolve(ctx.obj.get("overrides"))
+
+
+def make_client(ctx: click.Context) -> BridgeClient:
+    cfg = get_cfg(ctx)
+    return BridgeClient(cfg["url"], cfg["token"], timeout=ctx.obj.get("timeout", 20.0))
+
+
+def emit(ctx: click.Context, data, human: str | None = None) -> None:
+    if ctx.obj.get("json"):
+        click.echo(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+    elif human is not None:
+        click.echo(human)
+    elif isinstance(data, dict):
+        for k, v in data.items():
+            if isinstance(v, (dict, list)):
+                v = json.dumps(v, ensure_ascii=False)
+            click.echo(f"{k}: {v}")
+    else:
+        click.echo(str(data))
+
+
+def run(ctx: click.Context, fn, human=None):
+    """Exécute fn(), affiche le résultat, convertit les erreurs en sortie claire."""
+    try:
+        data = fn()
+    except BridgeError as e:
+        if ctx.obj.get("json"):
+            click.echo(json.dumps(e.to_dict(), indent=2, ensure_ascii=False))
+        else:
+            click.secho(f"Erreur {e.code} : {e.message}", fg="red", err=True)
+        if ctx.obj.get("in_repl"):
+            return None
+        sys.exit(2)
+    emit(ctx, data, human(data) if human else None)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Groupe racine
+# ---------------------------------------------------------------------------
+
+@click.group(context_settings=CONTEXT_SETTINGS, invoke_without_command=True)
+@click.option("--json", "as_json", is_flag=True, help="Sortie JSON (pour les agents).")
+@click.option("--url", default=None, help="Adresse du pont, ex. http://192.168.1.20:8790")
+@click.option("--token", default=None, help="Jeton affiché dans l'app iPhone.")
+@click.option("--timeout", default=20.0, show_default=True, help="Délai réseau (s).")
+@click.version_option(__version__, prog_name="cli-anything-rayban")
+@click.pass_context
+def cli(ctx, as_json, url, token, timeout):
+    """Piloter des lunettes Ray-Ban Meta (caméra, micro, haut-parleur).
+
+    Sans sous-commande : ouvre le mode interactif (REPL).
+    """
+    ctx.ensure_object(dict)
+    ctx.obj.setdefault("json", as_json)
+    if as_json:
+        ctx.obj["json"] = True
+    ctx.obj.setdefault("overrides", {})
+    if url:
+        ctx.obj["overrides"]["url"] = url
+    if token:
+        ctx.obj["overrides"]["token"] = token
+    ctx.obj["timeout"] = timeout
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(repl)
+
+
+@cli.command()
+@click.pass_context
+def status(ctx):
+    """État du pont, de l'enregistrement Meta AI, des lunettes et du flux."""
+    def human(st):
+        dev = st.get("device") or {}
+        stream = st.get("stream") or {}
+        lines = [
+            f"Pont        : {st.get('app')} v{st.get('version')} (protocole {st.get('protocol')})",
+            f"Meta AI     : {st.get('registration')}",
+            f"Lunettes    : {'connectées' if dev.get('connected') else 'non connectées'}"
+            f" ({dev.get('name') or '?'})",
+            f"Session     : {st.get('session')}",
+            f"Flux caméra : {stream.get('state')} {stream.get('resolution') or ''}"
+            f" {str(stream.get('fps') or '') + ' fps' if stream.get('fps') else ''}",
+            f"Sortie son  : {st.get('audio_route')}",
+        ]
+        lines += [f"⚠ {p}" for p in st.get("problems", [])]
+        if not st.get("problems"):
+            lines.append("✓ prêt")
+        return "\n".join(lines)
+    run(ctx, lambda: device_core.status(make_client(ctx)), human)
+
+
+# ---------------------------------------------------------------------------
+# config
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def config():
+    """Adresse du pont, jeton, dossier des captures, langue."""
+
+
+@config.command("show")
+@click.pass_context
+def config_show(ctx):
+    """Affiche la configuration effective (jeton masqué)."""
+    run(ctx, lambda: config_core.masked(get_cfg(ctx)))
+
+
+@config.command("set")
+@click.option("--url", default=None, help="http://<ip-iphone>:8790")
+@click.option("--token", default=None, help="Jeton affiché dans l'app.")
+@click.option("--captures-dir", default=None, help="Dossier où ranger photos et audio.")
+@click.option("--lang", default=None, help="Langue (fr-FR, en-US…).")
+@click.pass_context
+def config_set(ctx, url, token, captures_dir, lang):
+    """Enregistre des valeurs dans le fichier de configuration."""
+    updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang}
+    updates = {k: v for k, v in updates.items() if v is not None}
+    if not updates:
+        raise click.UsageError("Rien à enregistrer : passe au moins une option.")
+
+    def do():
+        config_core.save(updates)
+        return config_core.masked(config_core.resolve())
+    run(ctx, do)
+
+
+@config.command("test")
+@click.pass_context
+def config_test(ctx):
+    """Vérifie que le pont répond et que le jeton est accepté."""
+    def do():
+        client = make_client(ctx)
+        ping = client.ping()
+        client.status()  # route authentifiée : valide le jeton
+        return {"ok": True, "url": client.base, **ping}
+    run(ctx, do, lambda d: f"✓ pont joignable ({d['url']}), jeton accepté")
+
+
+# ---------------------------------------------------------------------------
+# camera
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def camera():
+    """Caméra des lunettes."""
+
+
+@camera.command("photo")
+@click.option("-o", "--out", default=None, help="Fichier de sortie (.jpg).")
+@click.option("--timeout", "timeout_s", default=15.0, show_default=True)
+@click.pass_context
+def camera_photo(ctx, out, timeout_s):
+    """Prend une photo avec les lunettes et l'enregistre."""
+    run(ctx, lambda: camera_core.photo(make_client(ctx), get_cfg(ctx)["captures_dir"],
+                                       out, timeout_s),
+        lambda d: f"✓ photo {d['width']}x{d['height']} → {d['path']}")
+
+
+@camera.command("snapshot")
+@click.option("-o", "--out", default=None, help="Fichier de sortie (.jpg).")
+@click.pass_context
+def camera_snapshot(ctx, out):
+    """Récupère la dernière image du flux vidéo (le flux doit tourner)."""
+    run(ctx, lambda: camera_core.snapshot(make_client(ctx), get_cfg(ctx)["captures_dir"], out),
+        lambda d: f"✓ image {d['width']}x{d['height']} → {d['path']}")
+
+
+@camera.group("stream")
+def camera_stream():
+    """Démarrer / arrêter le flux vidéo."""
+
+
+@camera_stream.command("start")
+@click.option("--resolution", type=click.Choice(camera_core.RESOLUTIONS), default="medium",
+              show_default=True)
+@click.option("--fps", type=click.Choice([str(f) for f in camera_core.FPS_VALUES]),
+              default="15", show_default=True)
+@click.pass_context
+def camera_stream_start(ctx, resolution, fps):
+    """Démarre le flux caméra (idempotent)."""
+    run(ctx, lambda: camera_core.stream_start(make_client(ctx), resolution, int(fps)))
+
+
+@camera_stream.command("stop")
+@click.pass_context
+def camera_stream_stop(ctx):
+    """Arrête le flux caméra (idempotent)."""
+    run(ctx, lambda: camera_core.stream_stop(make_client(ctx)))
+
+
+# ---------------------------------------------------------------------------
+# audio
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def audio():
+    """Micro et haut-parleur des lunettes."""
+
+
+@audio.command("listen")
+@click.option("-s", "--seconds", default=5.0, show_default=True, help="Durée (1-60 s).")
+@click.option("--lang", default=None, help="Langue de transcription (défaut : config).")
+@click.option("--source", type=click.Choice(audio_core.SOURCES), default="auto",
+              show_default=True)
+@click.option("--no-transcribe", is_flag=True, help="Enregistrer sans transcrire.")
+@click.option("--no-save", is_flag=True, help="Ne pas garder le fichier WAV.")
+@click.option("-o", "--out", default=None, help="Fichier WAV de sortie.")
+@click.pass_context
+def audio_listen(ctx, seconds, lang, source, no_transcribe, no_save, out):
+    """Écoute le micro N secondes et renvoie la transcription."""
+    cfg = get_cfg(ctx)
+    run(ctx, lambda: audio_core.listen(make_client(ctx), seconds, lang or cfg["lang"],
+                                       cfg["captures_dir"], source, not no_transcribe,
+                                       not no_save, out),
+        lambda d: f"« {d.get('transcript') or ''} »  ({d.get('source')}, "
+                  f"{d.get('seconds')} s{', ' + d['path'] if d.get('path') else ''})")
+
+
+@audio.command("say")
+@click.argument("text", nargs=-1, required=True)
+@click.option("--lang", default=None, help="Voix (défaut : config).")
+@click.option("--rate", default=0.5, show_default=True, help="Débit 0.0-1.0.")
+@click.pass_context
+def audio_say(ctx, text, lang, rate):
+    """Fait dire TEXT dans les haut-parleurs des lunettes."""
+    cfg = get_cfg(ctx)
+    run(ctx, lambda: audio_core.say(make_client(ctx), " ".join(text), lang or cfg["lang"], rate),
+        lambda d: f"✓ dit ({d.get('duration_s')} s, sortie {d.get('audio_route')})")
+
+
+# ---------------------------------------------------------------------------
+# REPL
+# ---------------------------------------------------------------------------
+
+REPL_HELP = {
+    "status": "État du pont et des lunettes",
+    "config show | set --url U --token T | test": "Configuration",
+    "camera photo [-o f.jpg]": "Prendre une photo",
+    "camera snapshot": "Dernière image du flux",
+    "camera stream start|stop": "Flux vidéo",
+    "audio listen [-s 5]": "Écouter + transcrire",
+    "audio say <texte>": "Parler dans les lunettes",
+    "help / quit": "Aide / quitter",
+}
+
+
+@cli.command(hidden=True)
+@click.pass_context
+def repl(ctx):
+    """Mode interactif."""
+    from cli_anything.rayban.utils.repl_skin import ReplSkin
+
+    skin = ReplSkin("rayban", version=__version__)
+    skin.print_banner()
+    session = skin.create_prompt_session()
+    while True:
+        try:
+            line = skin.get_input(session, project_name="lunettes")
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not line:
+            continue
+        if line in ("quit", "exit", "q"):
+            break
+        if line in ("help", "?"):
+            skin.help(REPL_HELP)
+            continue
+        try:
+            args = shlex.split(line)
+        except ValueError as e:
+            skin.error(str(e))
+            continue
+        obj = dict(ctx.obj, in_repl=True)
+        try:
+            cli.main(args=args, prog_name="rayban", obj=obj, standalone_mode=False)
+        except click.exceptions.UsageError as e:
+            skin.error(e.format_message())
+        except click.exceptions.Exit:
+            pass
+        except SystemExit:
+            pass
+        except Exception as e:  # noqa: BLE001 - le REPL ne doit pas mourir
+            skin.error(f"{type(e).__name__}: {e}")
+    skin.print_goodbye()
+
+
+def main():
+    # Windows + Python 3.10 : sortie redirigée en cp1252 → accents cassés pour les agents.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    cli(obj={})
+
+
+if __name__ == "__main__":
+    main()

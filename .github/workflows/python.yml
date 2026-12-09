@@ -1,0 +1,21 @@
+name: PC — tests CLI + MCP
+
+on:
+  push:
+    paths: ["rayban/**", ".github/workflows/python.yml"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e "rayban/agent-harness[mcp,test]"
+      - run: python -m pytest
+        working-directory: rayban/agent-harness

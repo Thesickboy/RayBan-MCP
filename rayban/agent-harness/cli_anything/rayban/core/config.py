@@ -1,0 +1,78 @@
+"""Configuration persistante : adresse du pont, jeton, dossier des captures.
+
+Ordre de priorité : options de ligne de commande > variables d'environnement
+(RAYBAN_BRIDGE_URL, RAYBAN_BRIDGE_TOKEN, RAYBAN_CAPTURES_DIR, RAYBAN_CONFIG)
+> fichier ~/.cli-anything-rayban/config.json.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+DEFAULTS = {
+    "url": "",
+    "token": "",
+    "captures_dir": str(Path.home() / ".cli-anything-rayban" / "captures"),
+    "lang": "fr-FR",
+}
+KEYS = tuple(DEFAULTS)
+ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
+       "captures_dir": "RAYBAN_CAPTURES_DIR", "lang": "RAYBAN_LANG"}
+
+
+def config_path() -> Path:
+    env = os.environ.get("RAYBAN_CONFIG")
+    return Path(env) if env else Path.home() / ".cli-anything-rayban" / "config.json"
+
+
+def load_file() -> dict:
+    p = config_path()
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"Fichier de configuration illisible : {p} ({e})") from e
+    return {k: v for k, v in data.items() if k in KEYS}
+
+
+def save(updates: dict) -> dict:
+    bad = set(updates) - set(KEYS)
+    if bad:
+        raise ValueError(f"Clés inconnues : {sorted(bad)} (connues : {list(KEYS)})")
+    data = load_file()
+    data.update({k: v for k, v in updates.items() if v is not None})
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+    return data
+
+
+def resolve(overrides: dict | None = None) -> dict:
+    """Configuration effective, avec l'origine de chaque valeur."""
+    file_cfg = load_file()
+    out, source = {}, {}
+    for k in KEYS:
+        val, src = DEFAULTS[k], "défaut"
+        if file_cfg.get(k):
+            val, src = file_cfg[k], "fichier"
+        if os.environ.get(ENV[k]):
+            val, src = os.environ[ENV[k]], "env"
+        if overrides and overrides.get(k):
+            val, src = overrides[k], "option"
+        out[k], source[k] = val, src
+    out["_source"] = source
+    return out
+
+
+def masked(cfg: dict) -> dict:
+    view = {k: cfg[k] for k in KEYS}
+    tok = view.get("token") or ""
+    view["token"] = (tok[:3] + "…" + tok[-2:]) if len(tok) > 6 else ("***" if tok else "")
+    view["config_file"] = str(config_path())
+    view["source"] = cfg.get("_source", {})
+    return view

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Requis par le SDK Meta pour le flux caméra en WiFi (comme CameraAccess).
+	     ATTENTION : ces deux capacités exigent l'Apple Developer Program payant.
+	     Avec un Apple ID gratuit, elles sont retirées à la signature : la caméra
+	     ne marchera pas, l'audio (micro + parole) si. -->
+	<key>com.apple.developer.networking.HotspotConfiguration</key>
+	<true/>
+	<key>com.apple.developer.networking.wifi-info</key>
+	<true/>
+</dict>
+</plist>
