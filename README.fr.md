@@ -84,8 +84,9 @@ l'[Apple Developer Program](https://developer.apple.com/programs/) payant (voir 
 2. Dans ton fork, ouvre l'onglet **Actions** et active les workflows si GitHub le demande.
 3. Lance **« iOS — compiler l'app RayBan Bridge »** (*Run workflow*). Il tourne aussi à chaque push
    qui touche `ios/`.
-4. Quand c'est vert, télécharge l'artefact **`RayBanBridge-ipa`** et dézippe-le pour obtenir
-   `RayBanBridge.ipa`.
+4. Quand c'est vert, télécharge l'artefact **`RayBanBridge-ipa`** et dézippe-le. Il contient deux fichiers :
+   - `RayBanBridge-gratuit.ipa` pour un **Apple ID gratuit** (audio seulement) ;
+   - `RayBanBridge.ipa` pour un **compte Apple Developer payant** (caméra comprise).
 
 > Tu as un Mac ? `brew install xcodegen && cd ios && xcodegen generate`, ouvre
 > `RayBanBridge.xcodeproj`, choisis ton équipe et lance l'app sur ton iPhone.
@@ -97,7 +98,7 @@ Avec **Sideloadly** (Windows ou macOS) :
 1. Installe Sideloadly. Sous Windows, installe aussi iTunes et iCloud **depuis le site d'Apple**
    (pas les versions du Microsoft Store).
 2. Branche l'iPhone en USB et fais confiance à l'ordinateur.
-3. Glisse `RayBanBridge.ipa` dans Sideloadly, entre ton Apple ID, clique **Start**.
+3. Glisse la bonne IPA (`RayBanBridge-gratuit.ipa` avec un Apple ID gratuit) dans Sideloadly, entre ton Apple ID, clique **Start**.
 4. Sur l'iPhone : *Réglages › Général › VPN et gestion de l'appareil*, puis fais confiance à ton Apple ID.
 5. Si iOS le demande, active *Réglages › Confidentialité et sécurité › Mode développeur* et redémarre.
 

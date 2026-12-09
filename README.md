@@ -105,8 +105,9 @@ and **Access Wi-Fi Information** capabilities. Apple only grants them to members
 2. In your fork, open the **Actions** tab and enable workflows if GitHub asks.
 3. Run **"iOS — compiler l'app RayBan Bridge"** (*Run workflow*). It also runs on every push that
    touches `ios/`.
-4. When it is green, download the **`RayBanBridge-ipa`** artifact and unzip it to get
-   `RayBanBridge.ipa`.
+4. When it is green, download the **`RayBanBridge-ipa`** artifact and unzip it. It contains two files:
+   - `RayBanBridge-gratuit.ipa` for a **free Apple ID** (audio only);
+   - `RayBanBridge.ipa` for a **paid Apple Developer account** (camera included).
 
 The workflow runs on a GitHub-hosted macOS runner with Xcode 26.4+ (required by DAT). It generates
 the Xcode project with [XcodeGen](https://github.com/yonaskolb/XcodeGen) from `ios/project.yml`,
@@ -123,7 +124,7 @@ With **Sideloadly** (Windows or macOS):
 1. Install Sideloadly. On Windows, also install iTunes and iCloud **from Apple's website**
    (not the Microsoft Store versions).
 2. Plug the iPhone in over USB and trust the computer.
-3. Drag `RayBanBridge.ipa` into Sideloadly, enter your Apple ID, click **Start**.
+3. Drag the right IPA (`RayBanBridge-gratuit.ipa` with a free Apple ID) into Sideloadly, enter your Apple ID, click **Start**.
 4. On the iPhone: *Settings › General › VPN & Device Management*, then trust your Apple ID.
 5. If iOS asks, turn on *Settings › Privacy & Security › Developer Mode* and restart.
 
