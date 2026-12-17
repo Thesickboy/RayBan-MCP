@@ -29,6 +29,7 @@ Toolkit) qui expose une petite API HTTP sur le WiFi local.
 | `camera stream stop` | Arrête le flux (économise la batterie) |
 | `audio listen [-s 5] [--lang fr-FR] [--source auto\|glasses\|bluetooth] [--no-transcribe] [--no-save]` | Écoute + transcription (faite sur l'iPhone) |
 | `audio say <texte> [--lang fr-FR] [--rate 0.5]` | Parle dans les haut-parleurs des lunettes |
+| `talk [--brain claude\|ollama] [--always-name] [--keyboard]` | Conversation vocale avec Claude ou Ollama ; boucle jusqu'à « stop », avec `--json` une ligne JSON par événement. À lancer par l'utilisateur, pas par un agent |
 
 Sans sous-commande : mode interactif (REPL).
 

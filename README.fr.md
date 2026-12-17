@@ -32,6 +32,7 @@ les lunettes quand… »* : il utilise la caméra, le micro et les haut-parleurs
 | Récupérer la dernière image du flux (rapide) | `glasses_snapshot` | `camera snapshot` |
 | Écouter le micro des lunettes + transcription (faite sur l'iPhone) | `glasses_listen` | `audio listen` |
 | Faire parler les lunettes (synthèse vocale) | `glasses_say` | `audio say` |
+| **Discuter mains libres** avec Claude ou un modèle local Ollama, choisi à la voix | | `talk` |
 | Diagnostic avec la liste des problèmes à corriger | `glasses_status` | `status` |
 
 Les photos (JPEG) et enregistrements (WAV) sont aussi rangés sur ton ordinateur.
@@ -188,6 +189,35 @@ cli-anything-rayban config show              # réglages effectifs et leur origi
 Variables d'environnement : `RAYBAN_BRIDGE_URL`, `RAYBAN_BRIDGE_TOKEN`, `RAYBAN_CAPTURES_DIR`,
 `RAYBAN_LANG` (défaut `fr-FR`), `RAYBAN_CONFIG`.
 
+### Mode conversation (mains libres)
+
+```bash
+cli-anything-rayban talk                    # démarre avec Claude
+cli-anything-rayban talk --brain ollama     # démarre avec le modèle local
+cli-anything-rayban talk --keyboard         # à essayer tout de suite, en tapant au lieu de parler
+```
+
+Parle après le bip : la phrase se termine quand tu te tais, et la réponse est lue dans les lunettes.
+**Nomme à qui tu parles, en début de phrase :**
+
+| Tu dis | Ce qui se passe |
+|---|---|
+| « Claude, quel temps fait-il à Lyon ? » | Claude répond, et reste actif pour la suite |
+| « Ollama, raconte une blague » / « modèle local, … » | Ton modèle local répond, et reste actif |
+| « Passe sur Ollama » / « passe en local » | Change sans poser de question |
+| « Répète » · « nouvelle conversation » · « stop » | Répète · oublie l'historique en cours · termine |
+
+- Après un silence, l'assistant passe **en veille** : il ignore tout jusqu'à une phrase qui commence
+  par « Claude » ou « Ollama ». `--always-name` exige le nom à chaque fois.
+- **Claude** passe par [Claude Code](https://claude.com/claude-code) (`claude -p`, ton compte et tes
+  limites d'utilisation, sans clé API). Son seul outil est la recherche web : une phrase captée par le
+  micro ne peut ni lire tes fichiers ni lancer de commande.
+- **Ollama** tourne sur ton ordinateur. Choisis le modèle avec `config set --ollama-model NOM`. Le
+  premier chargement peut prendre une minute ou plus depuis un disque dur ; le modèle reste ensuite
+  chargé 30 minutes.
+- Chaque cerveau a **son propre historique** : ce que tu dis au modèle local n'est jamais transmis à Claude.
+- Il faut une app RayBan Bridge à jour : une ancienne enregistre pendant toute la durée `--max-seconds`.
+
 ## Essayer sans lunettes (faux pont)
 
 ```bash
@@ -203,7 +233,8 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 
 - Tout reste sur ton **réseau local** : lunettes → iPhone → ton ordinateur. Le projet n'a aucun
   serveur. La transcription utilise `SFSpeechRecognizer` d'Apple, qui peut envoyer l'audio à Apple
-  selon la langue et l'appareil.
+  selon la langue et l'appareil. Le mode conversation transcrit sur l'iPhone quand la langue le
+  permet, et ne transmet ni ne garde les enregistrements. Le texte adressé à Claude va chez Anthropic.
 - Toutes les routes sauf `GET /v1/ping` exigent le **jeton** affiché dans l'app (« Nouveau jeton »
   pour le changer). Le trafic est en HTTP simple : uniquement sur un réseau de confiance, n'expose
   jamais le port 8790 sur Internet.

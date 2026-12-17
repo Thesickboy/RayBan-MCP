@@ -97,6 +97,9 @@ class Conversation:
         self.emit(kind, text=text, brain=self.current)
         self.io.say(text)
 
+    def warm(self) -> None:
+        threading.Thread(target=self.brains[self.current].warm, daemon=True).start()
+
     def ask(self, question: str) -> None:
         """Interroge le cerveau actif ; dit « Je cherche » si ça dure."""
         brain, box = self.brains[self.current], {}
@@ -114,7 +117,7 @@ class Conversation:
         worker.start()
         worker.join(self.patience_s)
         if worker.is_alive():
-            self.say("Je cherche, un instant.")
+            self.say(brain.wait_phrase)
             worker.join()
         if err := box.get("error"):
             self.emit("error", text=str(err), brain=self.current)
@@ -147,6 +150,7 @@ class Conversation:
         elif it.command == "repeat":
             self.say(self.last_answer or "Je n'ai encore rien dit.", "answer")
         elif it.command == "switch":
+            self.warm()
             self.say(f"{label} t'écoute.")
             return True  # la question vient juste après : rester éveillé
         elif it.question:
@@ -161,6 +165,7 @@ class Conversation:
         """Boucle jusqu'à « stop », Ctrl+C, ou `idle_exit` écoutes vides de suite."""
         idle = failures = 0
         self.emit("ready", brain=self.current, awake=self.awake)
+        self.warm()
         while True:
             try:
                 text = self.io.listen()

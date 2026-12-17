@@ -52,6 +52,7 @@ and it uses the camera, microphone and speakers of your glasses.
 | Grab the latest frame of the stream (fast) | `glasses_snapshot` | `camera snapshot` |
 | Record the glasses microphone + speech-to-text (on the iPhone) | `glasses_listen` | `audio listen` |
 | Speak text through the glasses speakers (text-to-speech) | `glasses_say` | `audio say` |
+| **Talk hands-free** with Claude or a local Ollama model, chosen by voice | | `talk` |
 | Health check with a list of problems to fix | `glasses_status` | `status` |
 
 Photos (JPEG) and recordings (WAV) are also saved on your computer.
@@ -217,6 +218,34 @@ sum it up"*, *"Say 'meeting in 5 minutes' in my glasses"*.
 
 The server instructs the model never to take a photo or listen unless the user asks.
 
+### Conversation mode (hands-free)
+
+```bash
+cli-anything-rayban talk                    # starts with Claude
+cli-anything-rayban talk --brain ollama     # starts with the local model
+cli-anything-rayban talk --keyboard         # try it now, typing instead of talking
+```
+
+Speak after the beep; the sentence ends when you stop talking, and the answer is read in the glasses.
+**Name who you want to talk to, at the start of the sentence:**
+
+| You say | What happens |
+|---|---|
+| "Claude, what's the weather in Lyon?" | Claude answers, and stays active for the next sentences |
+| "Ollama, tell me a joke" / "local model, …" | Your local model answers, and stays active |
+| "switch to Ollama" / "passe en local" | Switches without asking anything |
+| "repeat" · "new conversation" · "stop" | Repeats · forgets the current history · ends |
+
+- After a silence the assistant goes to **standby**: it ignores everything until you say "Claude" or
+  "Ollama" at the start of a sentence. `--always-name` requires the name every time.
+- **Claude** runs through [Claude Code](https://claude.com/claude-code) (`claude -p`, your own
+  account and usage limits, no API key). Web search is its only tool: speech picked up by the
+  microphone cannot read your files or run commands.
+- **Ollama** runs on your computer. Pick the model with `config set --ollama-model NAME`. The first
+  load can take a minute or more from a hard drive; it then stays loaded for 30 minutes.
+- Each brain has **its own history**: what you tell the local model is never passed on to Claude.
+- Requires an up-to-date RayBan Bridge app; an older one records for the full `--max-seconds`.
+
 ### CLI
 
 ```bash
@@ -245,6 +274,10 @@ Precedence: command-line options › environment variables › config file › d
 | Token | `--token` | `RAYBAN_BRIDGE_TOKEN` | none (required) |
 | Captures folder | `--captures-dir` | `RAYBAN_CAPTURES_DIR` | `~/.cli-anything-rayban/captures` |
 | Speech language | `--lang` | `RAYBAN_LANG` | `fr-FR` |
+| Default brain | `--brain` | `RAYBAN_BRAIN` | `claude` |
+| Claude model | `--claude-model` | `RAYBAN_CLAUDE_MODEL` | `sonnet` |
+| Ollama model | `--ollama-model` | `RAYBAN_OLLAMA_MODEL` | first local model installed |
+| Ollama address | `--ollama-url` | `RAYBAN_OLLAMA_URL` | `http://127.0.0.1:11434` |
 | Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
 
 `cli-anything-rayban config show` prints the effective values and where each comes from (token
@@ -270,7 +303,9 @@ take real time.
 
 - Everything stays on your **local network**: glasses → iPhone → your computer. The project runs no
   server of its own. Speech recognition uses Apple's `SFSpeechRecognizer`, which may send audio to
-  Apple depending on the language and device.
+  Apple depending on the language and device. Conversation mode transcribes on the iPhone itself when
+  the language allows it, and neither sends nor stores the recordings. Text addressed to Claude goes
+  to Anthropic.
 - Every route except `GET /v1/ping` requires the **bearer token** shown in the app (tap
   « Nouveau jeton » to change it). Traffic is plain HTTP: only use it on a network you trust and
   never expose port 8790 to the internet.
@@ -320,7 +355,13 @@ implementation of the server side.
 - [ ] First validation of the iOS app on real glasses
 - [ ] English interface for the iOS app
 - [ ] Android bridge (DAT also exists for Android)
-- [ ] Continuous listening / wake word
+- [x] Conversation mode with Claude or a local model, chosen by voice
+- [ ] Voice memos and reminders ("note that…")
+- [ ] Live translation
+- [ ] Ask about what you see ("what is this?": photo + voice question)
+- [ ] Spoken notifications from the computer (task finished, message received)
+- [ ] Glasses button and "Hey Meta, start…" (experimental DAT Inputs / Voice Invocations)
+- [ ] QR code and barcode reading
 - [ ] Short video clips
 - [ ] Bridge discovery over Bonjour (no IP to type)
 - [ ] HTTPS between the bridge and the computer

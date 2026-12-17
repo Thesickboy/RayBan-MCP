@@ -171,7 +171,7 @@ def ollama():
             self.wfile.write(data)
 
         def do_GET(self):
-            self.reply({"models": [{"name": "nomic-embed-text"}, {"name": "petit:1b"}]})
+            self.reply({"models": [{"name": "nomic-embed-text"}, {"name": "gros:671b-cloud"}, {"name": "petit:1b"}]})
 
         def do_POST(self):
             calls.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))

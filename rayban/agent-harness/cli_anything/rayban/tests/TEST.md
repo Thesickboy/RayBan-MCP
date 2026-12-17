@@ -20,14 +20,21 @@
 - `test_real_*` (ignorés sans `RAYBAN_E2E_REAL=1`) : status, photo, parole + écoute sur
   les vraies lunettes.
 
+**test_talk.py (mode conversation, 38 cas)**
+- À qui on parle : « Claude, … », « au lama … », « passe en local », faux positifs (« Claude Monet »).
+- Boucle : changement de cerveau, historiques séparés, veille, panne, réponse lente, répéter, oublier.
+- Cerveaux : faux Ollama (HTTP), `claude` simulé (seule la recherche web est permise), CLI en sous-processus.
+
+**ios/Tests/SilenceDetectorCheck.swift (CI macOS, 8 cas)** : fin de phrase sur signaux simulés.
+
 ## Limite honnête
 
 Sans iPhone, tout tourne contre `mock_bridge.py`, qui imite le protocole
 (`docs/bridge-protocol.md`) mais **pas** les lunettes. Ces tests prouvent que la CLI et
 le MCP respectent le contrat ; seuls les `test_real_*` prouvent la chaîne complète.
 
-## Derniers résultats (2026-11-29, Windows 10, Python 3.10.2, mcp 2.3.0)
+## Derniers résultats (2026-12-17, Windows 10, Python 3.10.2, mcp 2.3.0)
 
 ```
-35 passed, 3 skipped in 22.55s
+74 passed, 3 skipped
 ```

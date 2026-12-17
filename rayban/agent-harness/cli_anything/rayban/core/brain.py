@@ -17,6 +17,7 @@ import requests
 from cli_anything.rayban.core.intent import BRAINS, CLAUDE, OLLAMA
 
 MAX_TURNS = 10  # échanges gardés en mémoire
+KEEP_ALIVE = "30m"  # garder le modèle local chargé entre deux questions
 
 SYSTEM_PROMPT = (
     "Tu es un assistant vocal dans les lunettes de l'utilisateur. Ta réponse est lue à voix "
@@ -38,6 +39,10 @@ class BrainError(RuntimeError):
 class Brain:
     name = ""
     label = ""
+    wait_phrase = "Je cherche, un instant."
+
+    def warm(self) -> None:
+        """Prépare le cerveau à l'avance (chargement du modèle). Ne lève jamais d'erreur."""
 
     def __init__(self, lang: str):
         self.system = SYSTEM_PROMPT.format(lang=lang)
@@ -109,6 +114,7 @@ class OllamaBrain(Brain):
     """Modèle local via Ollama."""
 
     name, label = OLLAMA, "Ollama"
+    wait_phrase = "Je réveille le modèle local, ça peut prendre une minute."
 
     def __init__(self, lang: str, model: str = "", url: str = "http://127.0.0.1:11434",
                  timeout: float = 300):
@@ -136,17 +142,25 @@ class OllamaBrain(Brain):
         """Modèle réglé, sinon le premier modèle de discussion installé."""
         if not self.model:
             names = [m["name"] for m in self._call("GET", "/api/tags").get("models", [])
-                     if "embed" not in m["name"]]
+                     if "embed" not in m["name"] and not m["name"].endswith("cloud")]  # cloud ≠ local
             if not names:
                 raise BrainError("Aucun modèle Ollama installé (`ollama pull …`).",
                                  "Aucun modèle local n'est installé.")
             self.model = names[0]
         return self.model
 
+    def warm(self) -> None:
+        try:  # demande vide : Ollama charge seulement le modèle
+            self._call("POST", "/api/generate", {"model": self.pick_model(), "keep_alive": KEEP_ALIVE})
+            self.wait_phrase = Brain.wait_phrase
+        except BrainError:
+            pass  # la vraie question dira ce qui ne va pas
+
     def _complete(self, messages: list[dict]) -> str:
         data = self._call("POST", "/api/chat", {
-            "model": self.pick_model(), "stream": False, "think": False, "keep_alive": "10m",
+            "model": self.pick_model(), "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
             "messages": [{"role": "system", "content": self.system}, *messages]})
+        self.wait_phrase = Brain.wait_phrase
         text = (data.get("message") or {}).get("content", "")
         return re.sub(r"<think>.*?</think>", "", text, flags=re.S)
 
