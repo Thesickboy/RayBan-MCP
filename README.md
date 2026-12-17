@@ -96,7 +96,12 @@ and **Access Wi-Fi Information** capabilities. Apple only grants them to members
 |---|---|---|
 | Speak in the glasses (`say`) | ✅ | ✅ |
 | Microphone + transcription (`listen`) | ✅ (Bluetooth HFP) | ✅ |
-| Photo / video stream (`look`, `snapshot`, `stream`) | ❌ returns `camera_unavailable` | ✅ |
+| Photo / video stream (`look`, `snapshot`, `stream`) | 🧪 over Bluetooth, experimental: lower quality, not yet confirmed on real glasses | ✅ over Wi-Fi |
+
+The SDK also has an optional **Bluetooth Classic** camera link that needs no paid capability.
+`RayBanBridge-gratuit.ipa` uses it. Meta recommends Wi-Fi, and Apple would not accept the Bluetooth
+link on the App Store, which does not matter for a personal install. If you try it, please open an
+issue with the result.
 
 ## Setup
 
@@ -107,8 +112,8 @@ and **Access Wi-Fi Information** capabilities. Apple only grants them to members
 3. Run **"iOS — compiler l'app RayBan Bridge"** (*Run workflow*). It also runs on every push that
    touches `ios/`.
 4. When it is green, download the **`RayBanBridge-ipa`** artifact and unzip it. It contains two files:
-   - `RayBanBridge-gratuit.ipa` for a **free Apple ID** (audio only);
-   - `RayBanBridge.ipa` for a **paid Apple Developer account** (camera included).
+   - `RayBanBridge-gratuit.ipa` for a **free Apple ID** (audio, experimental Bluetooth camera);
+   - `RayBanBridge.ipa` for a **paid Apple Developer account** (camera over Wi-Fi).
 
 The workflow runs on a GitHub-hosted macOS runner with Xcode 26.4+ (required by DAT). It generates
 the Xcode project with [XcodeGen](https://github.com/yonaskolb/XcodeGen) from `ios/project.yml`,
@@ -146,7 +151,7 @@ Keep the glasses firmware and the Meta AI app up to date.
 The app's interface is in French for now; the labels are given with a translation.
 
 1. Tap **« Connecter les lunettes »** (*connect glasses*). Meta AI opens: approve, and you come back.
-2. Tap **« Autoriser la caméra des lunettes »** (*allow camera*, paid account only) and
+2. Tap **« Autoriser la caméra des lunettes »** (*allow camera*) and
    **« Autoriser micro + reconnaissance vocale »** (*allow microphone + speech recognition*).
 3. Note the **URL** (`http://<iphone-ip>:8790`) and the **token** shown on screen.
    **« Copier la commande de configuration »** copies the ready-to-paste command.
@@ -320,7 +325,7 @@ take real time.
 | `unauthorized` | The token changed: copy it again from the app. |
 | `not_registered` | Tap « Connecter les lunettes » and approve in Meta AI. Is Meta AI developer mode on? |
 | `no_device` | Glasses off, in their case, or not connected to the iPhone. |
-| `camera_unavailable` | Free Apple ID (no Hotspot capability), or the glasses' Wi-Fi link failed. |
+| `camera_unavailable` | The camera link failed: Wi-Fi with `RayBanBridge.ipa` (needs a paid account), Bluetooth with `RayBanBridge-gratuit.ipa` (experimental). |
 | `permission_denied` | Allow camera / microphone / speech recognition in the app or in iOS Settings. |
 | Empty transcript | Set `lang` to the language you speak, and check with `status` that the audio route is the glasses. |
 | App stops opening after a week | The free Apple ID signature expired: reinstall with Sideloadly. |

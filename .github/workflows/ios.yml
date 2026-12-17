@@ -52,15 +52,26 @@ jobs:
         run: |
           cd ios
           APP=build/Build/Products/Release-iphoneos/RayBanBridge.app
-          # Entitlements vides pour l'Apple ID gratuit (pas de Hotspot / WiFi info :
-          # audio seulement, la caméra renverra camera_unavailable).
+          # Apple ID gratuit : pas de capacité Hotspot, donc pas de WiFi des lunettes.
+          # Le SDK choisit la liaison caméra d'après Info.plist : sans _bonjour._tcp il
+          # n'utilise pas le WiFi, avec external-accessory + com.meta.ar.wearable il passe
+          # par le Bluetooth classique (AGENTS.md du SDK ; refusé sur l'App Store seulement).
           cat > free.entitlements <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict/></plist>
           PLIST
-          pack() {  # $1 = entitlements, $2 = nom de l'IPA
+          use_bluetooth_camera() {  # $1 = Info.plist
+            PB=/usr/libexec/PlistBuddy
+            $PB -c "Delete :NSBonjourServices" "$1"
+            $PB -c "Add :UIBackgroundModes: string external-accessory" "$1"
+            $PB -c "Add :UISupportedExternalAccessoryProtocols array" "$1"
+            $PB -c "Add :UISupportedExternalAccessoryProtocols: string com.meta.ar.wearable" "$1"
+            $PB -c "Print :UIBackgroundModes" -c "Print :UISupportedExternalAccessoryProtocols" "$1"
+          }
+          pack() {  # $1 = entitlements, $2 = nom de l'IPA, $3 = modification d'Info.plist
             rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+            if [ -n "${3:-}" ]; then "$3" Payload/RayBanBridge.app/Info.plist; fi
             if [ -d Payload/RayBanBridge.app/Frameworks ]; then
               find Payload/RayBanBridge.app/Frameworks -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) \
                 -exec codesign -f -s - {} \;
@@ -71,7 +82,7 @@ jobs:
             ls -la "$2"
           }
           pack RayBanBridge/RayBanBridge.entitlements RayBanBridge.ipa
-          pack free.entitlements RayBanBridge-gratuit.ipa
+          pack free.entitlements RayBanBridge-gratuit.ipa use_bluetooth_camera
 
       - uses: actions/upload-artifact@v4
         with:

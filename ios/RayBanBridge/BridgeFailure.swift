@@ -26,8 +26,8 @@ struct BridgeFailure: Error, Sendable {
 
   static func cameraUnavailable(_ detail: String) -> BridgeFailure {
     BridgeFailure(status: 409, code: "camera_unavailable",
-                  message: "Caméra indisponible : \(detail). Si l'app est signée avec un Apple ID "
-                    + "gratuit, la capacité Hotspot manque et seul l'audio fonctionne.")
+                  message: "Caméra indisponible : \(detail). Avec un Apple ID gratuit, utilise "
+                    + "RayBanBridge-gratuit.ipa (caméra par Bluetooth, expérimental).")
   }
   static func timeout(_ what: String) -> BridgeFailure {
     BridgeFailure(status: 504, code: "timeout", message: "Délai dépassé : \(what).")

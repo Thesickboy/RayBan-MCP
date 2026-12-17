@@ -233,7 +233,7 @@ final class GlassesController {
     streamState = .starting
     stream.start()
     do {
-      try await waitUntil(timeout: 30, "démarrage du flux caméra (WiFi des lunettes)") {
+      try await waitUntil(timeout: 30, "démarrage du flux caméra") {
         self.streamState == .streaming || self.wifiCameraFailed
       }
     } catch {
@@ -242,7 +242,7 @@ final class GlassesController {
     }
     if wifiCameraFailed {
       stopStream()
-      throw BridgeFailure.cameraUnavailable(lastError ?? "WiFi des lunettes injoignable")
+      throw BridgeFailure.cameraUnavailable(lastError ?? "liaison caméra avec les lunettes impossible")
     }
   }
 

@@ -75,7 +75,11 @@ l'[Apple Developer Program](https://developer.apple.com/programs/) payant (voir 
 |---|---|---|
 | Parler dans les lunettes (`say`) | ✅ | ✅ |
 | Micro + transcription (`listen`) | ✅ (Bluetooth HFP) | ✅ |
-| Photo / flux vidéo (`look`, `snapshot`, `stream`) | ❌ renvoie `camera_unavailable` | ✅ |
+| Photo / flux vidéo (`look`, `snapshot`, `stream`) | 🧪 par Bluetooth, expérimental : qualité réduite, pas encore confirmé sur de vraies lunettes | ✅ par WiFi |
+
+Le SDK garde aussi une liaison caméra facultative en **Bluetooth classique**, sans capacité payante.
+`RayBanBridge-gratuit.ipa` l'utilise. Meta recommande le WiFi, et Apple la refuserait sur l'App Store,
+ce qui ne gêne pas une installation personnelle. Si tu l'essaies, ouvre un ticket avec le résultat.
 
 ## Mise en route
 
@@ -86,8 +90,8 @@ l'[Apple Developer Program](https://developer.apple.com/programs/) payant (voir 
 3. Lance **« iOS — compiler l'app RayBan Bridge »** (*Run workflow*). Il tourne aussi à chaque push
    qui touche `ios/`.
 4. Quand c'est vert, télécharge l'artefact **`RayBanBridge-ipa`** et dézippe-le. Il contient deux fichiers :
-   - `RayBanBridge-gratuit.ipa` pour un **Apple ID gratuit** (audio seulement) ;
-   - `RayBanBridge.ipa` pour un **compte Apple Developer payant** (caméra comprise).
+   - `RayBanBridge-gratuit.ipa` pour un **Apple ID gratuit** (audio, caméra Bluetooth expérimentale) ;
+   - `RayBanBridge.ipa` pour un **compte Apple Developer payant** (caméra en WiFi).
 
 > Tu as un Mac ? `brew install xcodegen && cd ios && xcodegen generate`, ouvre
 > `RayBanBridge.xcodeproj`, choisis ton équipe et lance l'app sur ton iPhone.
@@ -116,7 +120,7 @@ Garde le firmware des lunettes et l'app Meta AI à jour.
 ### 4. Appairer les lunettes dans RayBan Bridge
 
 1. Touche **« Connecter les lunettes »**. Meta AI s'ouvre : accepte, tu reviens dans l'app.
-2. Touche **« Autoriser la caméra des lunettes »** (compte payant uniquement) et
+2. Touche **« Autoriser la caméra des lunettes »** et
    **« Autoriser micro + reconnaissance vocale »**.
 3. Note l'**URL** (`http://<ip-iphone>:8790`) et le **jeton** affichés.
    **« Copier la commande de configuration »** copie la commande toute prête.
@@ -249,7 +253,7 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 | `unauthorized` | Le jeton a changé : recopie-le depuis l'app. |
 | `not_registered` | « Connecter les lunettes » puis accepter dans Meta AI. Mode développeur Meta AI activé ? |
 | `no_device` | Lunettes éteintes, dans l'étui, ou pas connectées à l'iPhone. |
-| `camera_unavailable` | Apple ID gratuit (pas de capacité Hotspot), ou lien WiFi des lunettes en échec. |
+| `camera_unavailable` | La liaison caméra a échoué : WiFi avec `RayBanBridge.ipa` (compte payant requis), Bluetooth avec `RayBanBridge-gratuit.ipa` (expérimental). |
 | `permission_denied` | Autorise caméra / micro / reconnaissance vocale dans l'app ou les Réglages iOS. |
 | Transcription vide | Règle `lang` sur ta langue ; vérifie avec `status` que la sortie audio est bien les lunettes. |
 | L'app ne s'ouvre plus après une semaine | Signature Apple ID gratuite expirée : réinstalle avec Sideloadly. |
