@@ -14,9 +14,11 @@ import click
 
 from cli_anything.rayban import __version__
 from cli_anything.rayban.core import audio as audio_core
+from cli_anything.rayban.core import brain as brain_core
 from cli_anything.rayban.core import camera as camera_core
 from cli_anything.rayban.core import config as config_core
 from cli_anything.rayban.core import device as device_core
+from cli_anything.rayban.core import talk as talk_core
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
@@ -140,10 +142,17 @@ def config_show(ctx):
 @click.option("--token", default=None, help="Jeton affiché dans l'app.")
 @click.option("--captures-dir", default=None, help="Dossier où ranger photos et audio.")
 @click.option("--lang", default=None, help="Langue (fr-FR, en-US…).")
+@click.option("--brain", type=click.Choice(brain_core.BRAINS), default=None,
+              help="Cerveau par défaut du mode conversation.")
+@click.option("--claude-model", default=None, help="haiku, sonnet, opus…")
+@click.option("--ollama-model", default=None, help="Modèle local (voir `ollama list`).")
+@click.option("--ollama-url", default=None, help="Adresse d'Ollama.")
 @click.pass_context
-def config_set(ctx, url, token, captures_dir, lang):
+def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url):
     """Enregistre des valeurs dans le fichier de configuration."""
-    updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang}
+    updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
+               "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
+               "ollama_url": ollama_url}
     updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         raise click.UsageError("Rien à enregistrer : passe au moins une option.")
@@ -259,6 +268,79 @@ def audio_say(ctx, text, lang, rate):
 
 
 # ---------------------------------------------------------------------------
+# talk
+# ---------------------------------------------------------------------------
+
+def talk_printer(ctx):
+    """Affiche les événements de la conversation (une ligne JSON chacun avec --json)."""
+    def emit(kind, **data):
+        if ctx.obj.get("json"):
+            click.echo(json.dumps({"event": kind, **data}, ensure_ascii=False))
+            return
+        who = {b.name: b.label for b in (brain_core.ClaudeBrain, brain_core.OllamaBrain)}.get(
+            data.get("brain"), "")
+        text = data.get("text", "")
+        line = {
+            "ready": f"{who} {'écoute' if data.get('awake') else 'attend son nom'}. "
+                     "« Claude, … » ou « Ollama, … » pour choisir, « stop » pour finir.",
+            "heard": f"toi : {text}",
+            "answer": f"{who} : {text}",
+            "info": f"({text})",
+            "sleep": "(en veille : dis « Claude » ou « Ollama » pour reprendre)",
+            "error": f"⚠ {text}",
+        }.get(kind)
+        if line:
+            click.echo(line)
+    return emit
+
+
+@cli.command()
+@click.option("--brain", type=click.Choice(brain_core.BRAINS), default=None,
+              help="Cerveau au démarrage (défaut : config).")
+@click.option("--claude-model", default=None, help="haiku, sonnet, opus…")
+@click.option("--ollama-model", default=None, help="Modèle local.")
+@click.option("--lang", default=None, help="Langue (défaut : config).")
+@click.option("--always-name", is_flag=True,
+              help="Exiger « Claude » ou « Ollama » au début de chaque phrase.")
+@click.option("--silence", default=1.2, show_default=True, help="Silence qui finit la phrase (s).")
+@click.option("--max-seconds", default=30.0, show_default=True, help="Durée max d'une phrase.")
+@click.option("--idle-exit", default=0, help="Quitter après N écoutes vides (0 = jamais).")
+@click.option("--keyboard", is_flag=True, help="Taper au lieu de parler (sans lunettes).")
+@click.pass_context
+def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max_seconds,
+         idle_exit, keyboard):
+    """Discuter à voix haute avec Claude ou le modèle local, dans les lunettes."""
+    cfg = get_cfg(ctx)
+    for key, val in (("brain", brain), ("claude_model", claude_model),
+                     ("ollama_model", ollama_model), ("lang", lang)):
+        if val:
+            cfg[key] = val
+    if cfg["brain"] not in brain_core.BRAINS:
+        raise click.UsageError(f"Cerveau inconnu : {cfg['brain']} ({', '.join(brain_core.BRAINS)})")
+
+    def do():
+        io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
+            make_client(ctx), cfg["lang"], max_seconds, silence)
+        conv = talk_core.Conversation(io, brain_core.make_brains(cfg), cfg["brain"], always_name,
+                                      talk_printer(ctx), idle_exit)
+        try:
+            result = conv.run()
+        except KeyboardInterrupt:
+            result = {"turns": conv.turns, "brain": conv.current}
+        return {"event": "end", **result}
+
+    if ctx.obj.get("json"):  # une ligne par événement, la dernière comprise
+        try:
+            click.echo(json.dumps(do(), ensure_ascii=False))
+        except BridgeError as e:
+            click.echo(json.dumps({"event": "end", **e.to_dict()}, ensure_ascii=False))
+            if not ctx.obj.get("in_repl"):
+                sys.exit(2)
+    else:
+        run(ctx, do, lambda d: f"Fin ({d['turns']} réponse(s)).")
+
+
+# ---------------------------------------------------------------------------
 # REPL
 # ---------------------------------------------------------------------------
 
@@ -270,6 +352,7 @@ REPL_HELP = {
     "camera stream start|stop": "Flux vidéo",
     "audio listen [-s 5]": "Écouter + transcrire",
     "audio say <texte>": "Parler dans les lunettes",
+    "talk [--brain claude|ollama] [--keyboard]": "Discuter à voix haute",
     "help / quit": "Aide / quitter",
 }
 

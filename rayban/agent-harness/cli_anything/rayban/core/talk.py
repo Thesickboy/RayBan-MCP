@@ -1,0 +1,187 @@
+"""Mode conversation : écouter → comprendre à qui on parle → répondre dans les lunettes.
+
+Deux états :
+- éveillé : toute phrase part au cerveau actif ;
+- en veille (après un silence) : seules les phrases qui commencent par un nom
+  (« Claude, … » / « Ollama, … ») sont traitées, le reste est ignoré et jamais affiché.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections.abc import Callable
+
+from cli_anything.rayban.core import audio, intent
+from cli_anything.rayban.core.brain import Brain, BrainError
+from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
+
+HINTS = ["Claude", "Ollama"]
+MAX_CHUNK = 1500   # caractères par appel à /say (limite du pont : 2000)
+MAX_BRIDGE_FAILURES = 3
+
+
+def for_speech(text: str) -> str:
+    """Retire ce qui se lit mal à voix haute (markdown, liens)."""
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"^\s*(?:#+|[-*•]|>)\s+", "", text, flags=re.M)
+    text = re.sub(r"[*`]|__", "", text)
+    return " ".join(text.split())
+
+
+def chunks(text: str, size: int = MAX_CHUNK) -> list[str]:
+    """Découpe aux fins de phrases pour respecter la limite du pont."""
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[.!?…])\s+", text):
+        while len(sentence) > size:
+            cut = sentence.rfind(" ", 0, size)
+            cut = cut if cut > 0 else size
+            out.append(sentence[:cut])
+            sentence = sentence[cut:].strip()
+        if out and len(out[-1]) + len(sentence) < size:
+            out[-1] = f"{out[-1]} {sentence}"
+        elif sentence:
+            out.append(sentence)
+    return out
+
+
+class GlassesIO:
+    """Micro et haut-parleur des lunettes, via le pont."""
+
+    def __init__(self, client: BridgeClient, lang: str, max_seconds: float = 30,
+                 silence_s: float = 1.2, wait_s: float = 8, source: str = "auto"):
+        self.client, self.lang, self.source = client, lang, source
+        self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
+
+    def listen(self) -> str:
+        return audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
+                                   self.wait_s, self.source, HINTS).get("transcript") or ""
+
+    def say(self, text: str) -> None:
+        for part in chunks(for_speech(text)):
+            audio.say(self.client, part, self.lang)
+
+
+class KeyboardIO:
+    """Pour essayer sans lunettes : on tape au lieu de parler."""
+
+    def listen(self) -> str:
+        try:
+            while not (line := input("toi > ").strip()):
+                pass
+            return line
+        except EOFError:
+            return "stop"
+
+    def say(self, text: str) -> None:
+        pass  # l'événement affiché suffit
+
+
+class Conversation:
+    """`emit(kind, **data)` reçoit chaque événement (affichage ou JSON)."""
+
+    def __init__(self, io, brains: dict[str, Brain], start: str = intent.CLAUDE,
+                 always_name: bool = False, emit: Callable[..., None] | None = None,
+                 idle_exit: int = 0, patience_s: float = 6):
+        self.io, self.brains, self.current = io, brains, start
+        self.always_name, self.idle_exit, self.patience_s = always_name, idle_exit, patience_s
+        self.emit = emit or (lambda kind, **data: None)
+        self.awake = not always_name
+        self.last_answer = ""
+        self.turns = 0
+
+    def say(self, text: str, kind: str = "info") -> None:
+        self.emit(kind, text=text, brain=self.current)
+        self.io.say(text)
+
+    def ask(self, question: str) -> None:
+        """Interroge le cerveau actif ; dit « Je cherche » si ça dure."""
+        brain, box = self.brains[self.current], {}
+
+        def work():
+            try:
+                box["answer"] = brain.ask(question)
+            except BrainError as e:
+                box["error"] = e
+            except Exception as e:  # noqa: BLE001 - une panne ne doit pas figer la boucle
+                box["error"] = BrainError(f"{type(e).__name__}: {e}", "Une erreur est survenue.")
+
+        started = time.monotonic()
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(self.patience_s)
+        if worker.is_alive():
+            self.say("Je cherche, un instant.")
+            worker.join()
+        if err := box.get("error"):
+            self.emit("error", text=str(err), brain=self.current)
+            self.io.say(err.spoken)
+            return
+        self.turns += 1
+        self.last_answer = box["answer"]
+        self.emit("answer", text=self.last_answer, brain=self.current,
+                  seconds=round(time.monotonic() - started, 1))
+        self.io.say(self.last_answer)
+
+    def handle(self, text: str) -> bool:
+        """Traite une phrase. Renvoie False quand la conversation est finie."""
+        it = intent.parse(text)
+        if not self.awake and not it.brain:
+            self.emit("ignored")
+            return True
+        self.emit("heard", text=text)
+        switched = bool(it.brain) and it.brain != self.current
+        if it.brain:
+            self.current = it.brain
+            self.awake = True
+        label = self.brains[self.current].label
+        if it.command == "stop":
+            self.say("À bientôt.")
+            return False
+        if it.command == "reset":
+            self.brains[self.current].reset()
+            self.say("C'est oublié, on repart de zéro.")
+        elif it.command == "repeat":
+            self.say(self.last_answer or "Je n'ai encore rien dit.", "answer")
+        elif it.command == "switch":
+            self.say(f"{label} t'écoute.")
+            return True  # la question vient juste après : rester éveillé
+        elif it.question:
+            if switched:
+                self.emit("switch", brain=self.current)
+            self.ask(it.question)
+        if self.always_name:
+            self.awake = False
+        return True
+
+    def run(self) -> dict:
+        """Boucle jusqu'à « stop », Ctrl+C, ou `idle_exit` écoutes vides de suite."""
+        idle = failures = 0
+        self.emit("ready", brain=self.current, awake=self.awake)
+        while True:
+            try:
+                text = self.io.listen()
+                if text:
+                    idle = 0
+                    if not self.handle(text):
+                        break
+                else:
+                    idle += 1
+                    if self.awake:
+                        self.awake = False
+                        self.emit("sleep")
+                    if self.idle_exit and idle >= self.idle_exit:
+                        break
+                failures = 0
+            except BridgeError as e:
+                failures += 1
+                # Coupure WiFi passagère : réessayer. Jeton faux, micro refusé… : arrêter.
+                if e.code not in ("unreachable", "timeout", "busy", "internal") \
+                        or failures >= MAX_BRIDGE_FAILURES:
+                    raise
+                self.emit("error", text=e.message, brain=self.current)
+                time.sleep(min(2 ** failures, 5) * 0.5)
+        return {"turns": self.turns, "brain": self.current}

@@ -53,12 +53,15 @@ def make_wav(seconds: float, rate: int = 16000) -> bytes:
 
 class MockState:
     def __init__(self, token: str, connected: bool = True, registered: bool = True,
-                 camera_available: bool = True, time_scale: float = 0.0):
+                 camera_available: bool = True, time_scale: float = 0.0,
+                 phrases: list[str] | None = None):
         self.token = token
         self.connected = connected
         self.registered = registered
         self.camera_available = camera_available
         self.time_scale = time_scale  # 0 = répond tout de suite (tests)
+        self.phrases = phrases  # dites une par une, puis silence ; None = phrase fixe
+        self.listens: list[dict] = []
         self.stream = "stopped"
         self.resolution = "medium"
         self.fps = 15
@@ -190,9 +193,23 @@ def make_handler(state: MockState):
                     return self._err(409, "no_device", "Aucun micro Bluetooth des lunettes.")
                 else:
                     source = "bluetooth"
+                state.listens.append(body)
+                if state.phrases is None:
+                    text = MOCK_TRANSCRIPT
+                else:
+                    with state.lock:
+                        text = state.phrases.pop(0) if state.phrases else ""
+                if body.get("until_silence"):  # dure le temps de la phrase, pas `seconds`
+                    sec = min(sec, len(text) / 14 + body.get("silence_s", 1.2)) if text \
+                        else body.get("wait_s", 8)
                 time.sleep(sec * state.time_scale)
+                if not body.get("include_audio", True):
+                    return self._json(200, {"transcript": text, "lang": body.get("lang", "fr-FR"),
+                                            "source": source, "seconds": float(sec),
+                                            "speech": bool(text), "sample_rate": 16000})
                 return self._json(200, {
-                    "transcript": MOCK_TRANSCRIPT if body.get("transcribe", True) else "",
+                    "speech": bool(text),
+                    "transcript": text if body.get("transcribe", True) else "",
                     "lang": body.get("lang", "fr-FR"), "source": source,
                     "seconds": float(sec), "sample_rate": 16000,
                     "audio_wav_b64": base64.b64encode(make_wav(sec)).decode()})
@@ -227,9 +244,11 @@ def main():
                     help="Simule l'absence de capacité Hotspot (compte Apple gratuit).")
     ap.add_argument("--realtime", action="store_true",
                     help="Attend vraiment la durée d'écoute / de parole.")
+    ap.add_argument("--phrase", action="append", default=None,
+                    help="Phrase « entendue » (répétable, dans l'ordre, puis silence).")
     a = ap.parse_args()
     server, _, url = start(a.port, a.token, a.host, camera_available=not a.no_camera,
-                           time_scale=1.0 if a.realtime else 0.0)
+                           time_scale=1.0 if a.realtime else 0.0, phrases=a.phrase)
     print(f"Faux pont RayBan Bridge sur {url} (jeton : {a.token}). Ctrl+C pour arrêter.")
     try:
         threading.Event().wait()

@@ -48,9 +48,17 @@ final class AudioService: NSObject {
     let transcript: String
     let source: String
     let seconds: Double
+    let speech: Bool
   }
 
-  func listen(seconds: Double, lang: String, transcribe: Bool, source: String) async throws -> ListenResult {
+  /// Écoute « une phrase » : fin automatique au silence au lieu d'une durée fixe.
+  struct PhraseOptions {
+    let silence: Double
+    let wait: Double
+  }
+
+  func listen(seconds: Double, lang: String, transcribe: Bool, source: String,
+              phrase: PhraseOptions? = nil, cue: Bool = false, hints: [String] = []) async throws -> ListenResult {
     guard !busy else { throw BridgeFailure.busy }
     busy = true
     defer { busy = false }
@@ -81,22 +89,69 @@ final class AudioService: NSObject {
       AVLinearPCMIsFloatKey: false,
       AVLinearPCMIsBigEndianKey: false,
     ]
+    if cue { await playCue() }
     let recorder = try AVAudioRecorder(url: url, settings: settings)
+    recorder.isMeteringEnabled = phrase != nil
+    defer { recorder.stop() }
     guard recorder.record() else {
       throw BridgeFailure(status: 500, code: "internal", message: "L'enregistrement n'a pas démarré.")
     }
-    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    var heard = true
+    var duration = seconds
+    if let phrase {
+      var detector = SilenceDetector(silence: phrase.silence, wait: phrase.wait, maxSpeech: seconds)
+      let start = Date()
+      repeat {
+        try await Task.sleep(nanoseconds: 50_000_000)
+        recorder.updateMeters()
+        duration = Date().timeIntervalSince(start)
+      } while !detector.feed(power: Double(recorder.averagePower(forChannel: 0)), at: duration)
+      heard = detector.heardSpeech
+    } else {
+      try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
     recorder.stop()
     let wav = try Data(contentsOf: url)
 
     var transcript = ""
-    if transcribe {
-      transcript = try await Self.transcribe(url: url, lang: lang)
+    if transcribe && heard {
+      // En conversation, le micro reste souvent ouvert : transcrire sur l'iPhone
+      // quand la langue le permet, pour ne rien envoyer à Apple.
+      transcript = try await Self.transcribe(url: url, lang: lang, hints: hints, preferOnDevice: phrase != nil)
     }
-    return ListenResult(wav: wav, transcript: transcript, source: used, seconds: seconds)
+    return ListenResult(wav: wav, transcript: transcript, source: used, seconds: duration, speech: heard)
   }
 
-  private static func transcribe(url: URL, lang: String) async throws -> String {
+  /// Petit bip « à toi de parler ». Sans importance s'il échoue.
+  private func playCue() async {
+    let rate = 16_000.0
+    let count = AVAudioFrameCount(rate * 0.12)
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+          let samples = buffer.floatChannelData?[0] else { return }
+    buffer.frameLength = count
+    for i in 0..<Int(count) {
+      let fade = sin(Double.pi * Double(i) / Double(count))
+      samples[i] = Float(0.3 * fade * sin(2 * Double.pi * 880 * Double(i) / rate))
+    }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("cue.caf")
+    do {
+      try Self.write(buffer, to: url)
+      let player = try AVAudioPlayer(contentsOf: url)
+      guard player.play() else { return }
+      try await Task.sleep(nanoseconds: 200_000_000)
+      player.stop()
+    } catch {}
+  }
+
+  /// À part : le fichier n'est complet qu'une fois l'AVAudioFile libéré.
+  private static func write(_ buffer: AVAudioPCMBuffer, to url: URL) throws {
+    let file = try AVAudioFile(forWriting: url, settings: buffer.format.settings)
+    try file.write(from: buffer)
+  }
+
+  private static func transcribe(url: URL, lang: String, hints: [String],
+                                 preferOnDevice: Bool) async throws -> String {
     guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
       throw BridgeFailure.micPermission
     }
@@ -106,6 +161,8 @@ final class AudioService: NSObject {
     }
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.shouldReportPartialResults = false
+    request.contextualStrings = hints
+    request.requiresOnDeviceRecognition = preferOnDevice && recognizer.supportsOnDeviceRecognition
     return try await withCheckedThrowingContinuation { cont in
       var done = false
       recognizer.recognitionTask(with: request) { result, error in

@@ -126,12 +126,26 @@ final class BridgeModel {
         let lang = body["lang"] as? String ?? "fr-FR"
         let source = body["source"] as? String ?? "auto"
         guard ["auto", "glasses", "bluetooth"].contains(source) else { throw BridgeFailure.badRequest("source invalide") }
+        var phrase: AudioService.PhraseOptions?
+        if body["until_silence"] as? Bool ?? false {
+          let silence = (body["silence_s"] as? Double) ?? 1.2
+          let wait = (body["wait_s"] as? Double) ?? 8
+          guard (0.3...5).contains(silence), (1...30).contains(wait) else {
+            throw BridgeFailure.badRequest("silence_s doit être entre 0.3 et 5, wait_s entre 1 et 30")
+          }
+          phrase = .init(silence: silence, wait: wait)
+        }
         let r = try await audio.listen(seconds: seconds, lang: lang,
-                                       transcribe: body["transcribe"] as? Bool ?? true, source: source)
-        log("écoute \(r.source) : « \(r.transcript) »")
-        return .json(200, ["transcript": r.transcript, "lang": lang, "source": r.source,
-                           "seconds": r.seconds, "sample_rate": 16000,
-                           "audio_wav_b64": r.wav.base64EncodedString()])
+                                       transcribe: body["transcribe"] as? Bool ?? true, source: source,
+                                       phrase: phrase, cue: body["cue"] as? Bool ?? false,
+                                       hints: body["hints"] as? [String] ?? [])
+        // En conversation, l'app entend aussi ce qui ne lui est pas adressé : ne pas l'afficher.
+        log(phrase == nil ? "écoute \(r.source) : « \(r.transcript) »"
+              : "écoute \(r.source) : \(r.speech ? "phrase reçue" : "silence")")
+        var reply: [String: Any] = ["transcript": r.transcript, "lang": lang, "source": r.source,
+                                    "seconds": r.seconds, "speech": r.speech, "sample_rate": 16000]
+        if body["include_audio"] as? Bool ?? true { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
+        return .json(200, reply)
       case ("POST", "/v1/say"):
         let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw BridgeFailure.badRequest("texte vide") }

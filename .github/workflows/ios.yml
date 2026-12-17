@@ -27,6 +27,11 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
 
+      - name: Tester la détection de fin de phrase
+        run: |
+          swiftc -parse-as-library ios/RayBanBridge/SilenceDetector.swift ios/Tests/SilenceDetectorCheck.swift -o /tmp/check
+          /tmp/check
+
       - name: Générer le projet Xcode (XcodeGen)
         run: |
           brew install xcodegen

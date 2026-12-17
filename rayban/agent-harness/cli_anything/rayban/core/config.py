@@ -16,10 +16,16 @@ DEFAULTS = {
     "token": "",
     "captures_dir": str(Path.home() / ".cli-anything-rayban" / "captures"),
     "lang": "fr-FR",
+    "brain": "claude",
+    "claude_model": "sonnet",
+    "ollama_model": "",  # vide = premier modèle installé
+    "ollama_url": "http://127.0.0.1:11434",
 }
 KEYS = tuple(DEFAULTS)
 ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
-       "captures_dir": "RAYBAN_CAPTURES_DIR", "lang": "RAYBAN_LANG"}
+       "captures_dir": "RAYBAN_CAPTURES_DIR", "lang": "RAYBAN_LANG",
+       "brain": "RAYBAN_BRAIN", "claude_model": "RAYBAN_CLAUDE_MODEL",
+       "ollama_model": "RAYBAN_OLLAMA_MODEL", "ollama_url": "RAYBAN_OLLAMA_URL"}
 
 
 def config_path() -> Path:

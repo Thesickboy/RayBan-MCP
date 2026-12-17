@@ -143,6 +143,16 @@ class BridgeClient:
             timeout=seconds + 40,
         )
 
+    def listen_phrase(self, max_seconds: float, silence_s: float, wait_s: float, lang: str,
+                      source: str, hints: list[str]) -> dict:
+        return self.post_json(
+            "/listen",
+            {"seconds": max_seconds, "lang": lang, "transcribe": True, "source": source,
+             "until_silence": True, "silence_s": silence_s, "wait_s": wait_s,
+             "hints": hints, "include_audio": False, "cue": True},
+            timeout=wait_s + max_seconds + 40,
+        )
+
     def say(self, text: str, lang: str, rate: float) -> dict:
         # durée de lecture estimée large : ~12 caractères/s au pire
         return self.post_json("/say", {"text": text, "lang": lang, "rate": rate},

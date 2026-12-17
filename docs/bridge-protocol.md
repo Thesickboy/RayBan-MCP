@@ -78,11 +78,21 @@ Corps : `{"seconds": 5, "lang": "fr-FR", "transcribe": true, "source": "auto|gla
   - `auto` (défaut) : micro des lunettes s'il est là, sinon micro de l'iPhone
     (`source` vaut alors `phone` dans la réponse).
 - La transcription est faite sur l'iPhone (reconnaissance vocale d'Apple).
+- Champs facultatifs (mode conversation) ; un pont plus ancien les ignore :
+  - `until_silence` (défaut `false`) : s'arrête quand la personne se tait. `seconds`
+    devient la durée **maximale** de la phrase ;
+  - `silence_s` (défaut 1.2, de 0.3 à 5) : silence qui termine la phrase ;
+  - `wait_s` (défaut 8, de 1 à 30) : attente maximale du premier mot ;
+  - `cue` (défaut `false`) : bip court quand l'écoute commence ;
+  - `hints` : mots à reconnaître en priorité, ex. `["Claude", "Ollama"]` ;
+  - `include_audio` (défaut `true`) : `false` = pas de `audio_wav_b64` dans la réponse.
+- Avec `until_silence`, la transcription se fait sur l'iPhone sans passer par Apple
+  quand la langue le permet.
 
 Réponse `200` :
 ```json
 {"transcript": "texte reconnu", "lang": "fr-FR", "source": "bluetooth",
- "seconds": 5.0, "sample_rate": 16000, "audio_wav_b64": "<WAV mono 16 bits en base64>"}
+ "seconds": 5.0, "speech": true, "sample_rate": 16000, "audio_wav_b64": "<WAV mono 16 bits en base64>"}
 ```
 
 ### `POST /v1/say`
