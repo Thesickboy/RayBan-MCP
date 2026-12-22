@@ -8,15 +8,17 @@ Demande à Claude *« qu'est-ce que je regarde ? »*, *« écoute 10 secondes »
 les lunettes quand… »* : il utilise la caméra, le micro et les haut-parleurs de tes lunettes.
 
 ```
- Ray-Ban Meta ──Bluetooth + WiFi──▶ iPhone : app « RayBan Bridge » (SDK Meta Wearables DAT)
-                                       │  petite API HTTP sur ton WiFi local
-                                       ▼
+ Ray-Ban Meta ──Bluetooth (ou WiFi)──▶ iPhone : app « RayBan Bridge » (SDK Meta Wearables DAT)
+                                          │  petite API HTTP sur ton réseau local
+                                          ▼
  PC : cli-anything-rayban (CLI)  ──▶  serveur MCP « rayban »  ──▶  Claude Code / Claude Desktop / tout client MCP
 ```
 
-> ⚠️ **État : jeune et expérimental.** Le côté PC (CLI + serveur MCP) est entièrement testé contre
-> un faux pont. L'app iOS est compilée par GitHub Actions et encore en validation sur de vraies
-> lunettes. Les tickets et pull requests sont les bienvenus.
+> ✅ **État : jeune, mais ça marche sur de vraies lunettes.** Testé en décembre 2026 sur des Ray-Ban
+> Meta avec un iPhone, un **Apple ID gratuit** et un PC Windows : état, haut-parleur, micro avec
+> transcription et **photos (1440×1080 par Bluetooth)** fonctionnent. Le flux vidéo et la version
+> WiFi du compte payant n'ont pas encore été testés sur matériel. Retours de test, tickets et pull
+> requests bienvenus (voir [Contribuer](#contribuer)).
 
 > Projet indépendant, sans lien avec Meta Platforms ni Ray-Ban / EssilorLuxottica.
 > « Ray-Ban » et « Meta » sont des marques de leurs propriétaires respectifs.
@@ -44,7 +46,7 @@ Meta ne propose pas d'API cloud pour les lunettes. La seule voie officielle est 
 un SDK **mobile**. Le projet a donc trois morceaux :
 
 1. **`ios/` – RayBan Bridge** : une petite app SwiftUI basée sur DAT 1.1.0. Elle parle aux lunettes
-   (caméra via le WiFi des lunettes, micro et haut-parleurs via le Bluetooth HFP) et ouvre une API
+   (caméra par Bluetooth ou par le WiFi des lunettes, micro et haut-parleurs via le Bluetooth HFP) et ouvre une API
    HTTP protégée par jeton sur le port `8790` de ton réseau local. Le contrat est dans
    [`docs/bridge-protocol.md`](docs/bridge-protocol.md).
 2. **`rayban/agent-harness/` – `cli-anything-rayban`** : une CLI Python au format
@@ -60,26 +62,32 @@ Comme le pont parle HTTP, tu peux aussi l'appeler depuis tes scripts, Home Assis
 - Des Ray-Ban Meta compatibles avec le Meta Wearables Device Access Toolkit, à jour et appairées à
   l'app **Meta AI**.
 - Un **iPhone** sous iOS 17.2 ou plus. Android n'est pas encore géré.
-- Un ordinateur (Windows, macOS ou Linux) avec **Python 3.10+**, sur le **même WiFi** que l'iPhone.
+- Un ordinateur (Windows, macOS ou Linux) avec **Python 3.10+**, sur le **même réseau local** que
+  l'iPhone. Un PC branché à la box par câble convient : il n'a pas besoin de WiFi.
 - Un **compte GitHub** pour compiler l'app avec GitHub Actions (gratuit). **Pas besoin de Mac.**
-- Pour installer l'app : [Sideloadly](https://sideloadly.io) (Windows / macOS) ou Xcode, et un Apple ID.
+- Pour installer l'app : [Sideloadly](https://sideloadly.io) (Windows / macOS) ou Xcode, et un Apple ID
+  (un gratuit suffit).
+- Un **compte développeur Meta vérifié** (gratuit), exigé par Meta depuis le 9 décembre 2026 pour
+  activer le mode développeur, voir l'[étape 3](#3-compte-développeur-meta-et-mode-développeur). Il faut avoir 18 ans.
 
 ## Compte Apple gratuit ou payant
 
-DAT fait passer la caméra par le WiFi des lunettes, ce qui exige les capacités iOS **Hotspot
-Configuration** et **Access Wi-Fi Information**. Apple ne les donne qu'aux membres de
-l'[Apple Developer Program](https://developer.apple.com/programs/) payant (voir le
-[tableau des capacités](https://developer.apple.com/help/account/reference/supported-capabilities-ios)).
+**Un Apple ID gratuit suffit pour tout ce qui a été testé, caméra comprise.**
 
 | Fonction | Apple ID gratuit (à resigner tous les 7 jours) | Apple Developer Program |
 |---|---|---|
-| Parler dans les lunettes (`say`) | ✅ | ✅ |
-| Micro + transcription (`listen`) | ✅ (Bluetooth HFP) | ✅ |
-| Photo / flux vidéo (`look`, `snapshot`, `stream`) | 🧪 par Bluetooth, expérimental : qualité réduite, pas encore confirmé sur de vraies lunettes | ✅ par WiFi |
+| Parler dans les lunettes (`say`) | ✅ testé | ✅ |
+| Micro + transcription (`listen`) | ✅ testé (Bluetooth HFP) | ✅ |
+| Photo (`look`) | ✅ testé par Bluetooth (1440×1080) | ✅ par WiFi (pas encore testé) |
+| Flux vidéo (`stream`, `snapshot`) | 🧪 par Bluetooth, pas encore testé | ✅ par WiFi (pas encore testé) |
 
-Le SDK garde aussi une liaison caméra facultative en **Bluetooth classique**, sans capacité payante.
-`RayBanBridge-gratuit.ipa` l'utilise. Meta recommande le WiFi, et Apple la refuserait sur l'App Store,
-ce qui ne gêne pas une installation personnelle. Si tu l'essaies, ouvre un ticket avec le résultat.
+Par défaut, DAT fait passer la caméra par le WiFi des lunettes, ce qui exige les capacités iOS
+**Hotspot Configuration** et **Access Wi-Fi Information**. Apple ne les donne qu'aux membres de
+l'[Apple Developer Program](https://developer.apple.com/programs/) payant (voir le
+[tableau des capacités](https://developer.apple.com/help/account/reference/supported-capabilities-ios)).
+Le SDK garde aussi une liaison caméra facultative en **Bluetooth classique**, sans capacité payante :
+`RayBanBridge-gratuit.ipa` l'utilise. Meta recommande le WiFi pour la qualité, et Apple refuserait la
+liaison Bluetooth sur l'App Store, ce qui ne gêne pas une installation personnelle.
 
 ## Mise en route
 
@@ -109,13 +117,36 @@ Avec **Sideloadly** (Windows ou macOS) :
 
 Avec un Apple ID gratuit, l'app expire au bout de **7 jours** : refais l'étape 3 (tes réglages sont gardés).
 
-### 3. Activer le mode développeur dans Meta AI
+> **Windows : Sideloadly ne voit pas l'iPhone ?** C'est le cas avec l'iTunes du Microsoft Store.
+> Désinstalle-le, installe iTunes depuis le site d'Apple, puis vérifie qu'*Apple Mobile Device Support*
+> est installé (*Paramètres › Applications*). S'il manque, extrais-le de l'installateur d'Apple :
+> `iTunes64Setup.exe /extract` (lancé dans un dossier vide), puis ouvre `AppleMobileDeviceSupport64.msi`.
+> Débranche et rebranche l'iPhone, puis relance Sideloadly.
 
-1. Ouvre **Meta AI** › *Réglages* › *Infos de l'app*.
-2. Tape **5 fois sur le numéro de version**.
-3. Active **Mode développeur**.
+### 3. Compte développeur Meta et mode développeur
 
-Garde le firmware des lunettes et l'app Meta AI à jour.
+DAT est en préversion pour développeurs : une app tierce ne se connecte que si le mode développeur
+est activé dans Meta AI. **Depuis le 9 décembre 2026, Meta ne l'autorise qu'une fois ton compte
+développeur vérifié et relié au compte Meta de ton téléphone.** C'est gratuit, à faire une seule
+fois, compte environ 15 minutes ([guide de Meta](https://wearables.developer.meta.com/docs/develop/verification/)).
+
+1. **Crée un compte développeur** sur la [page d'inscription](https://wearables.developer.meta.com/signup/landing/).
+   Tu passes par `work.meta.com` pour créer un *Managed Meta Account* (différent de ton compte
+   Facebook / Instagram), puis tu crées une **organisation** : un particulier peut le faire, mets ton nom.
+2. **Vérifie ton identité** : dans le [Developer Center](https://wearables.developer.meta.com/devcenter/),
+   *Team › Verification › Verify my identity* (vérification individuelle, faite par Persona). Il faut
+   une pièce d'identité avec photo et un selfie en direct ; le nom du compte doit être exactement
+   celui de la pièce. La réponse arrive en général en quelques minutes.
+3. **Désigne ton compte de test** : *Team › Members*, **Connect** sur ta ligne, entre l'e-mail du
+   **compte Meta connecté dans l'app Meta AI de ton iPhone**, **Get link**, puis ouvre le lien en
+   étant connecté à ce compte et accepte.
+4. Facultatif : *New project* (un nom et une description). Le mode développeur n'utilise pas les
+   réglages du projet (identifiant d'app, lien universel), ils ne servent qu'à publier une app.
+5. **Sur l'iPhone** : ouvre **Meta AI** › *Réglages* › *Infos de l'app*, tape **5 fois sur le numéro
+   de version**, puis active **Mode développeur**. L'app vérifie maintenant ton statut avant de l'activer.
+
+Garde le firmware des lunettes et l'app Meta AI à jour (Meta indique au minimum Meta AI V302 et
+lunettes V130 pour la dernière version du kit).
 
 ### 4. Appairer les lunettes dans RayBan Bridge
 
@@ -249,7 +280,9 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 
 | Symptôme | À vérifier |
 |---|---|
-| `unreachable` | Même WiFi ? App ouverte au premier plan ? Bonne IP ? Certaines box isolent les appareils entre eux. |
+| `unreachable` | Même réseau local ? App ouverte au premier plan ? Bonne IP (elle peut changer : regarde l'URL dans l'app) ? Certaines box isolent les appareils entre eux. |
+| Le mode développeur refuse de s'activer dans Meta AI | Compte développeur vérifié ? Meta AI connecté avec le compte de test désigné ? Voir l'[étape 3](#3-compte-développeur-meta-et-mode-développeur). |
+| Sideloadly ne voit pas l'iPhone (Windows) | Remplace l'iTunes du Microsoft Store et installe *Apple Mobile Device Support*, voir l'[étape 2](#2-installer-sur-liphone). |
 | `unauthorized` | Le jeton a changé : recopie-le depuis l'app. |
 | `not_registered` | « Connecter les lunettes » puis accepter dans Meta AI. Mode développeur Meta AI activé ? |
 | `no_device` | Lunettes éteintes, dans l'étui, ou pas connectées à l'iPhone. |
@@ -261,7 +294,16 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 
 ## Contribuer
 
-Voir [CONTRIBUTING.md](CONTRIBUTING.md). Retours de test avec ton modèle de lunettes bienvenus !
+Voir [CONTRIBUTING.md](CONTRIBUTING.md). Le plus utile : un **retour de test sur matériel**. Ouvre
+un ticket avec le modèle *Hardware test report*.
+
+### Matériel testé
+
+| Lunettes | Téléphone | Compte Apple | Ordinateur | Marche | Pas encore testé |
+|---|---|---|---|---|---|
+| Ray-Ban Meta | iPhone | Gratuit | Windows 10 (câble vers la box) | état, `say`, `listen`, photo par Bluetooth | flux vidéo, mode conversation sur matériel, caméra WiFi |
+
+Ajoute ta configuration avec un retour de test : elle sera listée ici.
 
 ## Licence
 
