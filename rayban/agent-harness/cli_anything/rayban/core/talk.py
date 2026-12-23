@@ -57,9 +57,10 @@ class GlassesIO:
         self.client, self.lang, self.source = client, lang, source
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
 
-    def listen(self) -> str:
+    def listen(self, cue: bool = True) -> str:
+        # Pas de bip en veille : il reviendrait toutes les quelques secondes.
         return audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
-                                   self.wait_s, self.source, HINTS).get("transcript") or ""
+                                   self.wait_s, self.source, HINTS, cue).get("transcript") or ""
 
     def say(self, text: str) -> None:
         for part in chunks(for_speech(text)):
@@ -69,7 +70,7 @@ class GlassesIO:
 class KeyboardIO:
     """Pour essayer sans lunettes : on tape au lieu de parler."""
 
-    def listen(self) -> str:
+    def listen(self, cue: bool = True) -> str:
         try:
             while not (line := input("toi > ").strip()):
                 pass
@@ -235,7 +236,7 @@ class Conversation:
             try:
                 self.deliver()
                 with self.lock:
-                    text = self.io.listen()
+                    text = self.io.listen(cue=self.awake)
                 if text:
                     idle = 0
                     if not self.handle(text):

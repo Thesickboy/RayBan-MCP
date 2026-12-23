@@ -34,7 +34,7 @@ def listen(client: BridgeClient, seconds: float, lang: str, captures_dir: str,
 
 def listen_phrase(client: BridgeClient, lang: str, max_seconds: float = 30,
                   silence_s: float = 1.2, wait_s: float = 8, source: str = "auto",
-                  hints: list[str] | None = None) -> dict:
+                  hints: list[str] | None = None, cue: bool = True) -> dict:
     """Écoute une phrase : s'arrête quand l'utilisateur se tait. Aucun son n'est gardé."""
     if not 1 <= max_seconds <= 60:
         raise BridgeError("bad_request", "la durée maximale doit être entre 1 et 60")
@@ -44,7 +44,7 @@ def listen_phrase(client: BridgeClient, lang: str, max_seconds: float = 30,
         raise BridgeError("bad_request", "l'attente doit être entre 1 et 30")
     if source not in SOURCES:
         raise BridgeError("bad_request", f"source {source!r} invalide ({SOURCES})")
-    data = client.listen_phrase(max_seconds, silence_s, wait_s, lang, source, hints or [])
+    data = client.listen_phrase(max_seconds, silence_s, wait_s, lang, source, hints or [], cue)
     data.pop("audio_wav_b64", None)
     return data
 

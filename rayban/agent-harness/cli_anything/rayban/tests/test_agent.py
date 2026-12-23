@@ -132,7 +132,7 @@ class ScriptIO:
     def __init__(self, heard):
         self.heard, self.said = list(heard), []
 
-    def listen(self):
+    def listen(self, cue=True):
         return self.heard.pop(0) if self.heard else "stop"
 
     def say(self, text):

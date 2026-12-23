@@ -172,12 +172,12 @@ class BridgeClient:
         )
 
     def listen_phrase(self, max_seconds: float, silence_s: float, wait_s: float, lang: str,
-                      source: str, hints: list[str]) -> dict:
+                      source: str, hints: list[str], cue: bool = True) -> dict:
         return self.post_json(
             "/listen",
             {"seconds": max_seconds, "lang": lang, "transcribe": True, "source": source,
              "until_silence": True, "silence_s": silence_s, "wait_s": wait_s,
-             "hints": hints, "include_audio": False, "cue": True},
+             "hints": hints, "include_audio": False, "cue": cue},
             timeout=wait_s + max_seconds + 40,
         )
 
