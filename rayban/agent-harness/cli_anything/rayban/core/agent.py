@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -93,7 +94,8 @@ def describe(tool: str, data: dict) -> str:
         what = data.get("description") or data.get("command")
         return f"Je vais lancer une commande : {_short(what, 160)}."
     if tool in ("Edit", "Write", "NotebookEdit"):
-        name = Path(str(data.get("file_path") or data.get("notebook_path") or "")).name or "un fichier"
+        path = str(data.get("file_path") or data.get("notebook_path") or "")
+        name = re.split(r"[\\/]", path.rstrip("\\/"))[-1] or "un fichier"  # chemin Windows ou POSIX
         verb = "créer ou remplacer" if tool == "Write" else "modifier"
         return f"Je vais {verb} le fichier {name}."
     if tool == "SendMessage":

@@ -194,7 +194,7 @@ def session_label(payload: dict) -> str:
     if title:
         return _shorten(title)
     cwd = str(payload.get("cwd") or "").rstrip("\\/")
-    return Path(cwd).name or cwd or "inconnue"
+    return re.split(r"[\\/]", cwd)[-1] or "inconnue"  # chemin Windows ou POSIX
 
 
 def from_hook(payload: dict, min_seconds: float = MIN_SECONDS, now: float | None = None) -> str | None:
