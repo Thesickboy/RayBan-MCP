@@ -162,6 +162,12 @@ final class BridgeModel {
                                     rate: Float((body["rate"] as? Double) ?? 0.5))
         return .json(200, ["spoken": true, "duration_s": (r.duration * 100).rounded() / 100,
                            "audio_route": r.route])
+      case ("POST", "/v1/play"):
+        guard let b64 = body["audio_b64"] as? String, let data = Data(base64Encoded: b64), !data.isEmpty
+        else { throw BridgeFailure.badRequest("audio_b64 manquant ou invalide") }
+        let r = try await audio.play(data)
+        return .json(200, ["played": true, "duration_s": (r.duration * 100).rounded() / 100,
+                           "audio_route": r.route])
       default:
         return .json(404, ["error": ["code": "not_found", "message": req.path]])
       }
@@ -207,6 +213,7 @@ final class BridgeModel {
       "camera_available": glasses.isRegistered && connected && !glasses.wifiCameraFailed,
       "audio_route": AudioService.routeText(),
       "background_audio": audio.backgroundAudio,
+      "can_play": true,
     ]
   }
 }

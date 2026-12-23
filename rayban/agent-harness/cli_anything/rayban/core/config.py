@@ -25,6 +25,8 @@ DEFAULTS = {
     "claude_access": "web",
     "claude_dirs": "",  # dossiers lisibles en mode pc, séparés par « ; » (vide = dossier perso)
     "notify_min_seconds": "60",  # durée minimale d'un travail pour annoncer sa fin
+    "voice": "iphone",  # iphone, ou piper:<voix> (voix fabriquée sur le PC)
+    "voice_effect": "jarvis",  # jarvis ou none (voix du PC seulement)
 }
 KEYS = tuple(DEFAULTS)
 ACCESS = ("web", "pc")
@@ -33,7 +35,8 @@ ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
        "brain": "RAYBAN_BRAIN", "claude_model": "RAYBAN_CLAUDE_MODEL",
        "ollama_model": "RAYBAN_OLLAMA_MODEL", "ollama_url": "RAYBAN_OLLAMA_URL",
        "claude_access": "RAYBAN_CLAUDE_ACCESS", "claude_dirs": "RAYBAN_CLAUDE_DIRS",
-       "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS"}
+       "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS",
+       "voice": "RAYBAN_VOICE", "voice_effect": "RAYBAN_VOICE_EFFECT"}
 
 
 def dirs(cfg: dict) -> list[str]:

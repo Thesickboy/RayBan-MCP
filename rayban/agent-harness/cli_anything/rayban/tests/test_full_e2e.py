@@ -139,7 +139,7 @@ def test_mcp_lists_tools(env):
         return sorted(t.name for t in (await s.list_tools()).tools)
     assert _mcp_session(e, scenario) == ["glasses_listen", "glasses_look", "glasses_say",
                                          "glasses_snapshot", "glasses_status",
-                                         "glasses_stream"]
+                                         "glasses_stream", "pc_find_projects", "pc_new_session"]
 
 
 def test_mcp_look_returns_image(env):

@@ -121,6 +121,39 @@ def glasses_say(text: str, lang: str | None = None, rate: float = 0.5) -> str:
     return (f"Dit en {res.get('duration_s')} s (sortie audio : {res.get('audio_route')}).")
 
 
+@mcp.tool(structured_output=False)
+def pc_find_projects(query: str) -> str:
+    """Cherche sur l'ordinateur les dossiers de projet dont le nom ressemble à `query`
+    (« jarvis », « le projet pokz »), parmi les dossiers autorisés (`claude_dirs`)."""
+    from cli_anything.rayban.core import sessions as sessions_core
+    cfg = config_core.resolve()
+    found = sessions_core.find_projects(query, config_core.dirs(cfg))
+    if not found:
+        return f"Aucun dossier ne ressemble à « {query} »."
+    return "\n".join(str(p.path) for p in found)
+
+
+@mcp.tool(structured_output=False)
+def pc_new_session(folder: str, prompt: str, name: str | None = None,
+                   report_back: bool = True, allow_edits: bool = False) -> str:
+    """Ouvre une NOUVELLE session Claude Code dans une fenêtre visible de l'ordinateur.
+
+    folder : chemin ou nom de projet (« Jarvis ») ; prompt : la demande de départ ;
+    name : nom affiché (défaut « <dossier> <heure> ») ; report_back : la session envoie
+    un résumé par SendMessage à « Lunettes » quand elle a fini ; allow_edits : la session
+    modifie les fichiers sans demander (seulement si l'utilisateur l'a dit).
+    Pour écrire ensuite à cette session : SendMessage avec son nom."""
+    from cli_anything.rayban.core import sessions as sessions_core
+    cfg = config_core.resolve()
+    try:
+        res = sessions_core.create_session(folder, prompt, config_core.dirs(cfg), name,
+                                           report_back, allow_edits)
+    except sessions_core.SessionError as e:
+        raise ToolError(str(e)) from e
+    return (f"Session « {res['name']} » ouverte dans {res['folder']}"
+            + (" (modifications de fichiers autorisées)." if res["allow_edits"] else "."))
+
+
 def main():
     mcp.run("stdio")
 

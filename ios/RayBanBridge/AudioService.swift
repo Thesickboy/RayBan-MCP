@@ -324,6 +324,58 @@ final class AudioService: NSObject {
   }
 }
 
+// MARK: - Son fabriqué par le PC (voix personnalisée)
+
+extension AudioService {
+  /// Joue un fichier audio (WAV, MP3, M4A…) envoyé par le PC, dans les lunettes.
+  func play(_ data: Data) async throws -> (duration: Double, route: String) {
+    let session = AVAudioSession.sharedInstance()
+    defer { backToIdle() }
+    if UIApplication.shared.applicationState == .active {
+      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+    } else {
+      try Self.setCategoryFallback(session, .playback, mode: .spokenAudio, preferred: [.duckOthers])
+    }
+    try Self.activate(session)
+    let route = Self.routeText()
+    let player: AVAudioPlayer
+    do {
+      player = try AVAudioPlayer(data: data)
+    } catch {
+      throw BridgeFailure.badRequest("audio illisible (WAV, MP3 ou M4A attendu)")
+    }
+    let start = Date()
+    let finished = PlaybackWaiter()
+    player.delegate = finished
+    player.prepareToPlay()
+    guard player.play() else { throw BridgeFailure.badRequest("lecture audio impossible") }
+    await finished.wait(max: player.duration + 2)
+    player.stop()
+    return (Date().timeIntervalSince(start), route)
+  }
+}
+
+/// Attend la fin d'un AVAudioPlayer (avec une limite, au cas où la fin ne serait pas signalée).
+final class PlaybackWaiter: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private let lock = NSLock()
+
+  func wait(max seconds: Double) async {
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      lock.lock(); continuation = cont; lock.unlock()
+      DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.finish() }
+    }
+  }
+
+  private func finish() {
+    lock.lock(); let c = continuation; continuation = nil; lock.unlock()
+    c?.resume()
+  }
+
+  func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { finish() }
+  func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { finish() }
+}
+
 extension AudioService: AVSpeechSynthesizerDelegate {
   nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
     Task { @MainActor in self.speechEnded() }

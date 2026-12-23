@@ -250,7 +250,9 @@ sum it up"*, *"Say 'meeting in 5 minutes' in my glasses"*.
 | `glasses_snapshot` | none | Latest stream frame as an image (the stream must be running) |
 | `glasses_stream` | `action` `start`/`stop`, `resolution` `low`/`medium`/`high`, `fps` 2/7/15/24/30 | Stream state |
 | `glasses_listen` | `seconds` 1–60, `lang` (e.g. `en-US`), `source` `auto`/`glasses`/`bluetooth` | Transcript and saved WAV path |
-| `glasses_say` | `text` (≤ 2000 chars), `lang`, `rate` 0–1 | Duration and audio route |
+| `glasses_say` | `text` (≤ 2000 chars), `lang`, `rate` 0–1 | Duration and audio route (uses the configured voice) |
+| `pc_find_projects` | `query` (e.g. `jarvis`) | Project folders under `claude_dirs` whose name matches |
+| `pc_new_session` | `folder` (path or project name), `prompt`, `name`, `report_back`, `allow_edits` | Opens a new Claude Code session in a visible terminal window |
 
 The server instructs the model never to take a photo or listen unless the user asks.
 
@@ -304,12 +306,19 @@ cli-anything-rayban talk                    # or once: talk --access pc
 | "Claude, create a file … / run …" | Says what it is about to do, **"Tu confirmes ?"**, and only acts on a spoken **yes** |
 | "Claude, which Claude Code sessions are open?" | Lists the sessions running on the computer |
 | "Claude, ask the Jarvis session where it's at" | Sends the message (after your yes); the session's answer is read in your glasses when it arrives |
+| "Claude, start a session in the Pokz project to fix the login button" | Finds the folder, says what it will open, and after your yes opens a new Claude Code window there with your request. The session reports back to `Lunettes` when done |
 
 How it works: a single `claude -p` process stays open during the conversation (stream-json), named
 **`Lunettes`** so other sessions can message it back. Reading files, web search, the photo tool and
 the session list are allowed; every command, file change and message to a session goes through a
 spoken confirmation (`--permission-prompt-tool stdio`). Your Claude Code settings, hooks, project
 `CLAUDE.md` and other MCP servers are not loaded (`--setting-sources ""`, `--strict-mcp-config`).
+
+New sessions are ordinary Claude Code sessions: they keep your permission settings, so if one asks
+for a permission you hear "La session X attend ta réponse" and answer it on the computer (say
+"it may edit files without asking" to open it with `--permission-mode acceptEdits`). A folder where
+Claude Code was never opened shows "Trust this folder?": the bridge never answers that for you, so
+open Claude Code there once by hand first.
 
 > ⚠️ Anyone near you can talk to your glasses. In PC mode, files in `--claude-dirs` can be read and
 > spoken out loud without confirmation, and a spoken "yes" from someone else would count. Keep the
@@ -325,7 +334,8 @@ cli-anything-rayban notify uninstall
 
 Your glasses then say **"La session X a fini."** when a session finishes a task that took at least
 60 seconds (`config set --notify-min-seconds N`), and **"La session X attend ta réponse."** when one
-needs a permission or an answer. X is the session's folder name. During conversation mode the alert
+needs a permission or an answer. X is the session's name as Claude Code shows it (its folder name
+if it has none). During conversation mode the alert
 is read between two sentences instead of talking over you. Hooks never block Claude Code: if the
 glasses cannot be reached, the alert is dropped.
 
@@ -347,6 +357,26 @@ Global options: `--json`, `--url`, `--token`, `--timeout`. Every command has `--
 On error the exit code is `2`; with `--json` the error is printed as
 `{"error": {"code": "...", "message": "..."}}`.
 
+### Custom voice (a Jarvis-like assistant)
+
+By default the iPhone's own speech synthesis talks in the glasses. You can instead have the computer
+make the voice with [Piper](https://github.com/OHF-Voice/piper1-gpl) (local, offline, about 30× faster
+than real time on an ordinary CPU) and the iPhone simply play it:
+
+```bash
+pip install piper-tts                                  # GPL-3.0, optional
+cli-anything-rayban voice install fr_FR-tom-medium     # downloads the voice and selects it
+cli-anything-rayban voice try "Tous les systèmes sont opérationnels."
+cli-anything-rayban config set --voice-effect none     # plain voice instead of the deeper "AI" effect
+cli-anything-rayban config set --voice iphone          # back to the iPhone voice
+```
+
+The `jarvis` effect (default) lowers the voice a little and adds a light metallic sheen and room.
+Every spoken sentence uses it: conversation mode, alerts and `glasses_say`. It needs a recent
+RayBan Bridge (`/v1/play`); with an older app, or if Piper fails, the iPhone voice takes over so no
+alert is lost. Other voices: `voice install <name>` with any name from the
+[Piper voice list](https://huggingface.co/rhasspy/piper-voices).
+
 ### Configuration
 
 Precedence: command-line options › environment variables › config file › defaults.
@@ -364,6 +394,8 @@ Precedence: command-line options › environment variables › config file › d
 | What Claude can do in `talk` | `--claude-access` (`web` / `pc`) | `RAYBAN_CLAUDE_ACCESS` | `web` |
 | Folders readable in `pc` mode (`;`-separated) | `--claude-dirs` | `RAYBAN_CLAUDE_DIRS` | your home folder |
 | Minimum work time before "session finished" | `--notify-min-seconds` | `RAYBAN_NOTIFY_MIN_SECONDS` | `60` |
+| Voice (`iphone` or `piper:<voice>`) | `--voice` | `RAYBAN_VOICE` | `iphone` |
+| Effect on the computer voice (`jarvis` / `none`) | `--voice-effect` | `RAYBAN_VOICE_EFFECT` | `jarvis` |
 | Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
 
 `cli-anything-rayban config show` prints the effective values and where each comes from (token
@@ -385,8 +417,7 @@ cli-anything-rayban config set --url "http://192.168.1.20:8790;http://100.101.10
 ```
 
 Away from home, every sentence travels over the phone's mobile data: expect a little more latency.
-Traffic inside Tailscale is encrypted. 🧪 Not yet confirmed on real hardware: if the Tailscale
-address does not answer while the local one does, please open an issue.
+Traffic inside Tailscale is encrypted. ✅ Tested with the iPhone on mobile data (about 30 ms more).
 
 ## Try it without glasses (mock bridge)
 
@@ -473,6 +504,8 @@ implementation of the server side.
 - [x] Ask about what you see ("what is this?": photo + voice question), with `--access pc`
 - [x] Spoken alerts from Claude Code sessions (task finished, waiting for you)
 - [x] Voice control of the computer and of Claude Code sessions, with spoken confirmation
+- [x] Open a new Claude Code session by voice, in a visible window
+- [x] Custom computer-made voice (Piper, "Jarvis" effect)
 - [ ] Glasses button and "Hey Meta, start…" (experimental DAT Inputs / Voice Invocations)
 - [ ] QR code and barcode reading
 - [ ] Short video clips

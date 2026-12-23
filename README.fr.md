@@ -33,7 +33,8 @@ les lunettes quand… »* : il utilise la caméra, le micro et les haut-parleurs
 | Démarrer / arrêter le flux vidéo | `glasses_stream` | `camera stream start\|stop` |
 | Récupérer la dernière image du flux (rapide) | `glasses_snapshot` | `camera snapshot` |
 | Écouter le micro des lunettes + transcription (faite sur l'iPhone) | `glasses_listen` | `audio listen` |
-| Faire parler les lunettes (synthèse vocale) | `glasses_say` | `audio say` |
+| Faire parler les lunettes (voix de l'iPhone, ou voix « Jarvis » fabriquée sur le PC) | `glasses_say` | `audio say`, `voice` |
+| Ouvrir une nouvelle session Claude Code dans une fenêtre visible | `pc_new_session` | à la voix dans `talk --access pc` |
 | **Discuter mains libres** avec Claude ou un modèle local Ollama, choisi à la voix | | `talk` |
 | …et laisser Claude voir, utiliser ton ordinateur (confirmation à voix haute) et parler à tes sessions Claude Code | | `talk --access pc` |
 | Entendre dans les lunettes qu'une session Claude Code a fini ou t'attend | | `notify install` |
@@ -225,7 +226,26 @@ cli-anything-rayban config show              # réglages effectifs et leur origi
 
 Variables d'environnement : `RAYBAN_BRIDGE_URL`, `RAYBAN_BRIDGE_TOKEN`, `RAYBAN_CAPTURES_DIR`,
 `RAYBAN_LANG` (défaut `fr-FR`), `RAYBAN_CLAUDE_ACCESS` (`web` ou `pc`), `RAYBAN_CLAUDE_DIRS`,
-`RAYBAN_NOTIFY_MIN_SECONDS`, `RAYBAN_CONFIG`.
+`RAYBAN_NOTIFY_MIN_SECONDS`, `RAYBAN_VOICE`, `RAYBAN_VOICE_EFFECT`, `RAYBAN_CONFIG`.
+
+### Voix personnalisée (façon Jarvis)
+
+Par défaut, c'est la synthèse vocale de l'iPhone qui parle. Tu peux faire fabriquer la voix par
+l'ordinateur avec [Piper](https://github.com/OHF-Voice/piper1-gpl) (local, hors ligne, environ 30 fois
+plus rapide que le temps réel sur un processeur ordinaire) ; l'iPhone se contente de la jouer :
+
+```bash
+pip install piper-tts                                  # GPL-3.0, facultatif
+cli-anything-rayban voice install fr_FR-tom-medium     # télécharge la voix et la choisit
+cli-anything-rayban voice try "Tous les systèmes sont opérationnels."
+cli-anything-rayban config set --voice-effect none     # voix nature, sans l'effet « IA »
+cli-anything-rayban config set --voice iphone          # retour à la voix de l'iPhone
+```
+
+L'effet `jarvis` (par défaut) rend la voix un peu plus grave, avec un léger reflet métallique et un
+peu de pièce. Toutes les phrases l'utilisent : conversation, alertes, `glasses_say`. Il faut une
+version récente de RayBan Bridge (`/v1/play`) ; avec une ancienne app, ou si Piper échoue, la voix
+de l'iPhone prend le relais pour qu'aucune alerte ne se perde.
 
 ### Mode conversation (mains libres)
 
@@ -279,6 +299,7 @@ cli-anything-rayban talk                    # ou une seule fois : talk --access 
 | « Claude, crée un fichier… / lance… » | Il annonce ce qu'il va faire, **« Tu confirmes ? »**, et n'agit qu'après un **oui** à voix haute |
 | « Claude, quelles sessions Claude Code sont ouvertes ? » | Il liste les sessions ouvertes sur l'ordinateur |
 | « Claude, demande à la session Jarvis où elle en est » | Il envoie le message (après ton oui) ; la réponse de la session est lue dans les lunettes dès qu'elle arrive |
+| « Claude, crée une session dans le projet Pokz pour corriger le bouton de connexion » | Il trouve le dossier, annonce ce qu'il va ouvrir et, après ton oui, ouvre une nouvelle fenêtre Claude Code avec ta demande. La session prévient `Lunettes` quand elle a fini |
 
 Fonctionnement : un seul processus `claude -p` reste ouvert pendant la conversation (stream-json),
 nommé **`Lunettes`** pour que les autres sessions puissent lui répondre. Lire des fichiers, chercher
@@ -286,6 +307,13 @@ sur le web, prendre une photo et lister les sessions sont permis ; chaque comman
 fichier et message à une session passe par une confirmation vocale (`--permission-prompt-tool
 stdio`). Tes réglages Claude Code, hooks, `CLAUDE.md` de projet et autres serveurs MCP ne sont pas
 chargés (`--setting-sources ""`, `--strict-mcp-config`).
+
+Les nouvelles sessions sont des sessions Claude Code normales : elles gardent tes réglages de
+permissions. Si l'une demande une autorisation, tu entends « La session X attend ta réponse » et tu
+réponds sur l'ordinateur (dis « elle peut modifier sans demander » pour l'ouvrir en
+`--permission-mode acceptEdits`). Dans un dossier où Claude Code n'a jamais été ouvert, il demande
+« Trust this folder? » : le pont n'y répond jamais à ta place, ouvre donc Claude Code une première
+fois à la main dans ce dossier.
 
 > ⚠️ N'importe qui près de toi peut parler à tes lunettes. En mode PC, les fichiers de `--claude-dirs`
 > peuvent être lus et dits à voix haute sans confirmation, et un « oui » dit par quelqu'un d'autre
@@ -301,7 +329,8 @@ cli-anything-rayban notify uninstall
 
 Tes lunettes disent alors **« La session X a fini. »** quand une session termine un travail d'au
 moins 60 secondes (`config set --notify-min-seconds N`), et **« La session X attend ta réponse. »**
-quand elle a besoin d'une autorisation ou d'une réponse. X est le nom du dossier de la session.
+quand elle a besoin d'une autorisation ou d'une réponse. X est le nom de la session tel que Claude
+Code l'affiche (à défaut, le nom de son dossier).
 Pendant le mode conversation, l'alerte est lue entre deux phrases au lieu de te couper la parole.
 Les hooks ne bloquent jamais Claude Code : si les lunettes sont injoignables, l'alerte est perdue.
 
@@ -321,8 +350,7 @@ cli-anything-rayban config set --url "http://192.168.1.20:8790;http://100.101.10
 ```
 
 Dehors, chaque phrase passe par les données mobiles du téléphone : un peu plus de délai. Le trafic
-dans Tailscale est chiffré. 🧪 Pas encore confirmé sur matériel : si l'adresse Tailscale ne répond
-pas alors que l'adresse locale répond, ouvre un ticket.
+dans Tailscale est chiffré. ✅ Testé avec l'iPhone en données mobiles (environ 30 ms de plus).
 
 ## Essayer sans lunettes (faux pont)
 

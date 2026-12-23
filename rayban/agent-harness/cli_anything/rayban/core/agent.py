@@ -35,7 +35,8 @@ AGENT_NAME = "Lunettes"
 BUILTIN_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Edit", "Write",
                  "ListAgents", "SendMessage"]
 FREE_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "ListAgents",
-              "mcp__rayban__glasses_look", "mcp__rayban__glasses_status"]
+              "mcp__rayban__glasses_look", "mcp__rayban__glasses_status",
+              "mcp__rayban__pc_find_projects"]
 # Le micro et le haut-parleur appartiennent au mode conversation : pas au modèle.
 BLOCKED_TOOLS = ["mcp__rayban__glasses_listen", "mcp__rayban__glasses_say",
                  "mcp__rayban__glasses_stream", "mcp__rayban__glasses_snapshot"]
@@ -58,6 +59,11 @@ AGENT_PROMPT = (
     "sa demande en lui disant de répondre par SendMessage à la session « {name} », puis dis à "
     "l'utilisateur que tu attends la réponse. Quand tu reçois un message d'une autre session, "
     "résume-le pour l'utilisateur en une phrase : « La session X dit : … ».\n"
+    "Nouvelle session : quand l'utilisateur demande de créer, lancer ou ouvrir une session, "
+    "trouve le dossier avec mcp__rayban__pc_find_projects (s'il y a plusieurs résultats "
+    "plausibles, demande lequel), puis ouvre-la avec mcp__rayban__pc_new_session en reprenant "
+    "sa demande, complète et claire, comme prompt. allow_edits seulement s'il dit "
+    "explicitement qu'elle peut modifier sans demander. Ensuite, annonce le nom de la session.\n"
     "Réponds dans la langue de l'utilisateur (langue réglée : {lang})."
 )
 
@@ -98,6 +104,11 @@ def describe(tool: str, data: dict) -> str:
         name = re.split(r"[\\/]", path.rstrip("\\/"))[-1] or "un fichier"  # chemin Windows ou POSIX
         verb = "créer ou remplacer" if tool == "Write" else "modifier"
         return f"Je vais {verb} le fichier {name}."
+    if tool == "mcp__rayban__pc_new_session":
+        folder = re.split(r"[\\/]", str(data.get("folder") or "?").rstrip("\\/"))[-1]
+        edits = " Elle pourra modifier les fichiers sans te demander." if data.get("allow_edits") else ""
+        return (f"J'ouvre une nouvelle session Claude dans le projet {folder}, avec la demande : "
+                f"{_short(data.get('prompt'), 160)}.{edits}")
     if tool == "SendMessage":
         return f"J'envoie à la session {data.get('to') or '?'} : {_short(data.get('message'), 200)}."
     return f"Je vais utiliser l'outil {tool.replace('mcp__rayban__', '').replace('_', ' ')}."

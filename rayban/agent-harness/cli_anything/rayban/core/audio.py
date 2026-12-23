@@ -57,4 +57,37 @@ def say(client: BridgeClient, text: str, lang: str, rate: float = 0.5) -> dict:
         raise BridgeError("bad_request", "texte trop long (2000 caractères max)")
     if not 0.0 <= rate <= 1.0:
         raise BridgeError("bad_request", "rate doit être entre 0.0 et 1.0")
-    return client.say(text, lang, rate)
+    return speak(client, text, lang, rate)
+
+
+def speak(client: BridgeClient, text: str, lang: str, rate: float = 0.5,
+          voice: str | None = None, effect: str | None = None) -> dict:
+    """Voix réglée (`voice`) : PC (Piper + /v1/play) ou iPhone ; repli sur l'iPhone."""
+    from cli_anything.rayban.core import config as config_core
+    from cli_anything.rayban.core import voice as voice_core
+    if voice is None or effect is None:
+        cfg = config_core.resolve()
+        voice = voice if voice is not None else cfg.get("voice", "iphone")
+        effect = effect if effect is not None else cfg.get("voice_effect", "jarvis")
+    try:
+        engine, _ = voice_core.parse(voice)
+    except voice_core.VoiceError:
+        engine = "iphone"
+    if engine == "iphone":
+        return client.say(text, lang, rate)
+    try:
+        wav = voice_core.synthesize(text, voice, effect, rate)
+        res = client.post_json("/v1/play", {"audio_b64": voice_core.wav_b64(wav)}, timeout=120)
+        res.setdefault("spoken", res.get("played", True))
+        res["voice"] = voice
+        return res
+    except voice_core.VoiceError as e:
+        fallback = f"voix du PC indisponible ({e})"
+    except BridgeError as e:
+        if e.code not in ("not_found", "bad_request"):
+            raise  # app injoignable, arrière-plan… : l'iPhone n'y arriverait pas mieux
+        fallback = "app iPhone trop ancienne pour la voix du PC (mets-la à jour)"
+    res = client.say(text, lang, rate)
+    res["voice"] = "iphone"
+    res["voice_fallback"] = fallback
+    return res

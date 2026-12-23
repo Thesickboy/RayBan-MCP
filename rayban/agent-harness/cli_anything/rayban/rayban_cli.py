@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+from pathlib import Path
 
 import click
 
@@ -154,15 +155,26 @@ def config_show(ctx):
               help="Dossiers lisibles en mode pc, séparés par « ; ».")
 @click.option("--notify-min-seconds", default=None, type=int,
               help="Annoncer la fin d'une session seulement après N secondes de travail.")
+@click.option("--voice", default=None,
+              help="iphone, ou piper:<voix> (ex. piper:fr_FR-tom-medium, voix fabriquée sur le PC).")
+@click.option("--voice-effect", type=click.Choice(["jarvis", "none"]), default=None,
+              help="Effet sur la voix du PC : jarvis (grave, façon IA) ou none.")
 @click.pass_context
 def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url,
-               claude_access, claude_dirs, notify_min_seconds):
+               claude_access, claude_dirs, notify_min_seconds, voice, voice_effect):
     """Enregistre des valeurs dans le fichier de configuration."""
     updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
                "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
                "ollama_url": ollama_url, "claude_access": claude_access, "claude_dirs": claude_dirs,
-               "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds)}
+               "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds),
+               "voice": voice, "voice_effect": voice_effect}
     updates = {k: v for k, v in updates.items() if v is not None}
+    if voice is not None:
+        from cli_anything.rayban.core import voice as voice_core
+        try:
+            voice_core.parse(voice)
+        except voice_core.VoiceError as e:
+            raise click.BadParameter(str(e), param_hint="--voice") from e
     if not updates:
         raise click.UsageError("Rien à enregistrer : passe au moins une option.")
 
@@ -273,7 +285,61 @@ def audio_say(ctx, text, lang, rate):
     """Fait dire TEXT dans les haut-parleurs des lunettes."""
     cfg = get_cfg(ctx)
     run(ctx, lambda: audio_core.say(make_client(ctx), " ".join(text), lang or cfg["lang"], rate),
-        lambda d: f"✓ dit ({d.get('duration_s')} s, sortie {d.get('audio_route')})")
+        lambda d: f"✓ dit ({d.get('duration_s')} s, sortie {d.get('audio_route')}, voix "
+                  f"{d.get('voice', 'iphone')})" + (f" — {d['voice_fallback']}" if d.get("voice_fallback") else ""))
+
+
+# ---------------------------------------------------------------------------
+# voice : voix personnalisée fabriquée sur le PC
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def voice():
+    """Voix personnalisée (Piper sur le PC, jouée par l'iPhone dans les lunettes)."""
+
+
+@voice.command("install")
+@click.argument("name", default="fr_FR-tom-medium")
+@click.pass_context
+def voice_install(ctx, name):
+    """Télécharge la voix Piper NAME (défaut fr_FR-tom-medium) et la choisit."""
+    from cli_anything.rayban.core import voice as voice_core
+
+    def do():
+        try:
+            path = voice_core.install(name)
+        except voice_core.VoiceError as e:
+            raise BridgeError("voice_unavailable", str(e)) from e
+        config_core.save({"voice": f"piper:{name}"})
+        return {"installed": str(path), "voice": f"piper:{name}"}
+    run(ctx, do, lambda d: f"✓ voix installée et choisie : {d['voice']}")
+
+
+@voice.command("try")
+@click.argument("text", nargs=-1)
+@click.option("--voice", "spec", default=None, help="Voix à essayer (défaut : config).")
+@click.option("--effect", type=click.Choice(["jarvis", "none"]), default=None)
+@click.option("--out", type=click.Path(dir_okay=False), default=None,
+              help="Écrit un WAV au lieu de jouer dans les lunettes.")
+@click.pass_context
+def voice_try(ctx, text, spec, effect, out):
+    """Essaie la voix : dans les lunettes, ou dans un fichier avec --out."""
+    from cli_anything.rayban.core import voice as voice_core
+    cfg = get_cfg(ctx)
+    sentence = " ".join(text) or "Bonjour. Tous les systèmes sont opérationnels."
+    spec = spec or cfg.get("voice", "iphone")
+    effect = effect or cfg.get("voice_effect", "jarvis")
+
+    def do():
+        if out:
+            try:
+                data = voice_core.synthesize(sentence, spec, effect)
+            except voice_core.VoiceError as e:
+                raise BridgeError("voice_unavailable", str(e)) from e
+            Path(out).write_bytes(data)
+            return {"path": str(Path(out).resolve()), "voice": spec, "effect": effect}
+        return audio_core.speak(make_client(ctx), sentence, cfg["lang"], 0.5, spec, effect)
+    run(ctx, do, lambda d: f"✓ {d.get('path') or 'joué dans les lunettes'} (voix {d.get('voice')})")
 
 
 # ---------------------------------------------------------------------------

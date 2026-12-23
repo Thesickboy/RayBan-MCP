@@ -12,6 +12,7 @@ setup(
     ],
     extras_require={
         "mcp": ["mcp>=2.0"],
+        "voice": ["piper-tts>=1.3"],  # GPL-3.0, facultatif : voix fabriquée sur le PC
         "test": ["pytest>=7", "pillow>=10"],
     },
     entry_points={

@@ -31,6 +31,7 @@ Toolkit) qui expose une petite API HTTP sur le WiFi local.
 | `audio say <texte> [--lang fr-FR] [--rate 0.5]` | Parle dans les haut-parleurs des lunettes |
 | `talk [--brain claude\|ollama] [--access web\|pc] [--always-name] [--keyboard]` | Conversation vocale avec Claude ou Ollama ; boucle jusqu'à « stop », avec `--json` une ligne JSON par événement. `--access pc` : vue, fichiers, commandes confirmées à la voix, sessions Claude Code. À lancer par l'utilisateur, pas par un agent |
 | `notify say TEXTE` | Alerte dite dans les lunettes (ou lue par le mode conversation s'il tourne) |
+| `voice install [VOIX]` / `voice try [TEXTE] [--out f.wav]` | Voix fabriquée sur le PC (Piper, effet « jarvis ») ; `config set --voice iphone` pour revenir à la voix de l'iPhone |
 | `notify install` / `notify uninstall` | Ajoute / retire les hooks Claude Code qui annoncent « la session X a fini / attend ta réponse ». À lancer par l'utilisateur |
 
 Sans sous-commande : mode interactif (REPL).
@@ -52,7 +53,8 @@ Sans sous-commande : mode interactif (REPL).
 
 `cli-anything-rayban-mcp` (stdio) expose les mêmes opérations :
 `glasses_status`, `glasses_look` (renvoie l'image), `glasses_snapshot`,
-`glasses_stream`, `glasses_listen`, `glasses_say`.
+`glasses_stream`, `glasses_listen`, `glasses_say`, `pc_find_projects`, `pc_new_session` (ouvre une
+nouvelle session Claude Code dans une fenêtre visible : à n'utiliser qu'à la demande de l'utilisateur).
 
 ## Respect de la vie privée
 

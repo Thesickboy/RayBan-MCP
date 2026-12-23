@@ -49,7 +49,8 @@ L'app iPhone est le **serveur**. Elle affiche à l'écran son adresse
               "last_frame_age_ms": 120},
   "camera_available": true,
   "audio_route": "glasses | phone | other",
-  "background_audio": true
+  "background_audio": true,
+  "can_play": true
 }
 ```
 
@@ -100,6 +101,13 @@ Réponse `200` :
 {"transcript": "texte reconnu", "lang": "fr-FR", "source": "bluetooth",
  "seconds": 5.0, "speech": true, "sample_rate": 16000, "audio_wav_b64": "<WAV mono 16 bits en base64>"}
 ```
+
+### `POST /v1/play`
+Corps : `{"audio_b64": "<WAV, MP3 ou M4A en base64>"}`. Joue le son dans les lunettes
+(voix fabriquée sur l'ordinateur) et répond à la fin :
+`200 {"played": true, "duration_s": 2.4, "audio_route": "glasses"}`. Même gestion de
+l'arrière-plan que `/v1/say`. Ponts récents seulement (`"can_play": true` dans
+`/v1/status`) ; un ancien pont répond `404 not_found`, et la CLI retombe alors sur `/v1/say`.
 
 ### `POST /v1/say`
 Corps : `{"text": "Bonjour", "lang": "fr-FR", "rate": 0.5}`.
