@@ -402,9 +402,12 @@ def notify_hook():
         except ValueError:
             min_s = notify_core.MIN_SECONDS
         if text := notify_core.from_hook(payload, min_s):
-            notify_core.deliver(text)
-    except Exception:  # noqa: BLE001 - un hook ne doit jamais gêner Claude Code
-        pass
+            notify_core.log(f"{text} -> {notify_core.deliver(text)}")
+    except Exception as e:  # noqa: BLE001 - un hook ne doit jamais gêner Claude Code
+        try:
+            notify_core.log(f"échec : {type(e).__name__}: {e}")
+        except Exception:  # noqa: BLE001
+            pass
     sys.exit(0)
 
 

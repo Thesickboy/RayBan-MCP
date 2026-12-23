@@ -87,6 +87,22 @@ def talk_session():
             pass
 
 
+def log_path() -> Path:
+    return _base() / "notify.log"
+
+
+def log(line: str) -> None:
+    """Journal des alertes (pour comprendre une alerte pas entendue). Garde ~200 lignes."""
+    path = log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-199:]
+    except OSError:
+        lines = []
+    lines.append(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def push(text: str) -> None:
     path = inbox_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,5 +256,5 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-__all__ = ["deliver", "from_hook", "install", "push", "take", "talk_running", "talk_session",
-           "uninstall"]
+__all__ = ["deliver", "from_hook", "install", "log", "push", "take", "talk_running",
+           "talk_session", "uninstall"]
