@@ -53,11 +53,16 @@ def main() -> None:
     model.warmup(prefill_len=100)
 
     def tts(text: str, language: str) -> bytes:
+        # Le mode « streaming » est celui qu'accélèrent les CUDA graphs : la génération
+        # d'un bloc (generate_voice_clone) est 2 à 3 fois plus lente. On recolle les morceaux.
         with lock:  # une seule génération à la fois sur la carte graphique
-            wavs, sr = model.generate_voice_clone(text=text, language=language,
-                                                  ref_audio=args.ref, ref_text=args.ref_text)
+            parts, sr = [], 24000
+            for chunk, sr, _timing in model.generate_voice_clone_streaming(
+                    text=text, language=language, ref_audio=args.ref, ref_text=args.ref_text,
+                    chunk_size=12):
+                parts.append(np.asarray(chunk).reshape(-1))
         buf = io.BytesIO()
-        sf.write(buf, np.asarray(wavs[0]).reshape(-1), sr, format="WAV", subtype="PCM_16")
+        sf.write(buf, np.concatenate(parts) if parts else np.zeros(1), sr, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
     tts("Bonjour. Je suis prêt.", args.language)  # 1re génération lente : on la fait maintenant
