@@ -2,6 +2,9 @@
 
 Réglage `voice` :
 - `iphone` (défaut) : synthèse vocale de l'iPhone (`/v1/say`), comme avant ;
+- `server:<url>` : serveur de voix clonée local (`tools/qwen_voice_server.py`, Qwen3-TTS
+  accéléré) ; la réponse est découpée en phrases : la première part dans les lunettes
+  pendant que la suivante se calcule ;
 - `piper:<voix>` : Piper (local, hors ligne, ~30× plus rapide que le temps réel sur un
   processeur ordinaire), par ex. `piper:fr_FR-tom-medium`. Installer avec
   `pip install piper-tts` puis `cli-anything-rayban voice install fr_FR-tom-medium`.
@@ -34,8 +37,10 @@ def parse(spec: str) -> tuple[str, str]:
     spec = (spec or "iphone").strip()
     engine, _, arg = spec.partition(":")
     engine = engine.lower()
-    if engine not in ("iphone", "piper"):
-        raise VoiceError(f"voix inconnue : {spec!r} (iphone ou piper:<voix>)")
+    if engine not in ("iphone", "piper", "server"):
+        raise VoiceError(f"voix inconnue : {spec!r} (iphone, piper:<voix> ou server:<url>)")
+    if engine == "server" and not arg.startswith(("http://", "https://")):
+        raise VoiceError("précise l'adresse du serveur, par ex. server:http://127.0.0.1:8791")
     if engine == "piper" and not arg:
         raise VoiceError("précise la voix Piper, par ex. piper:fr_FR-tom-medium")
     return engine, arg
@@ -103,9 +108,54 @@ def speakable(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def synthesize(text: str, spec: str, effect: str = "jarvis", rate: float = 0.5) -> bytes:
+def sentences(text: str, max_len: int = 220) -> list[str]:
+    """Découpe en phrases (les très courtes sont regroupées, les très longues coupées aux virgules)."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?…:;])\s+|\n+", speakable_keep_lines(text)) if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        while len(p) > max_len:
+            cut = p.rfind(",", 0, max_len)
+            cut = cut if cut > 40 else max_len
+            out.append(p[:cut + 1].strip())
+            p = p[cut + 1:].strip()
+        if len(out) > 1 and len(out[-1]) < 25 and len(out[-1]) + len(p) < max_len:  # la 1re reste courte : elle part plus vite
+            out[-1] = f"{out[-1]} {p}"
+        elif p:
+            out.append(p)
+    return out
+
+
+def speakable_keep_lines(text: str) -> str:
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"[*_`#>|]+", " ", text)
+    text = re.sub(r"^\s*[-•]\s*", "", text, flags=re.M)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def server_tts(url: str, text: str, language: str = "French", timeout: float = 90) -> bytes:
+    import requests
+    try:
+        r = requests.post(url.rstrip("/") + "/tts", json={"text": text, "language": language}, timeout=timeout)
+    except requests.RequestException as e:
+        raise VoiceError(f"serveur de voix injoignable ({url}) : lance tools/qwen_voice_server.py") from e
+    if r.status_code != 200 or not r.content.startswith(b"RIFF"):
+        raise VoiceError(f"serveur de voix : erreur {r.status_code}")
+    return r.content
+
+
+LANGS = {"fr": "French", "en": "English", "es": "Spanish", "de": "German", "it": "Italian",
+         "pt": "Portuguese", "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "ru": "Russian"}
+
+
+def language_name(lang: str) -> str:
+    return LANGS.get((lang or "fr").split("-")[0].lower(), "French")
+
+
+def synthesize(text: str, spec: str, effect: str = "jarvis", rate: float = 0.5, lang: str = "fr-FR") -> bytes:
     """WAV mono 16 bits. `rate` suit l'échelle de /v1/say (0,5 = normal)."""
     engine, arg = parse(spec)
+    if engine == "server":
+        return server_tts(arg, speakable(text), language_name(lang))
     if engine != "piper":
         raise VoiceError("synthesize ne sert qu'aux voix du PC")
     import numpy as np

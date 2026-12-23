@@ -60,6 +60,25 @@ def say(client: BridgeClient, text: str, lang: str, rate: float = 0.5) -> dict:
     return speak(client, text, lang, rate)
 
 
+def _speak_pipelined(client: BridgeClient, text: str, voice: str, lang: str) -> dict:
+    """Phrase par phrase : la phrase N joue dans les lunettes pendant que N+1 se calcule."""
+    from concurrent.futures import ThreadPoolExecutor
+    from cli_anything.rayban.core import voice as voice_core
+    parts = voice_core.sentences(text) or [text]
+    total, res = 0.0, {}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        nxt = pool.submit(voice_core.synthesize, parts[0], voice, "none", 0.5, lang)
+        for i in range(len(parts)):
+            wav = nxt.result()  # une erreur de voix sur la 1re phrase → repli iPhone
+            if i + 1 < len(parts):
+                nxt = pool.submit(voice_core.synthesize, parts[i + 1], voice, "none", 0.5, lang)
+            res = client.post_json("/play", {"audio_b64": voice_core.wav_b64(wav)}, timeout=120)
+            total += float(res.get("duration_s") or 0)
+    res["duration_s"] = round(total, 2)
+    res["sentences"] = len(parts)
+    return res
+
+
 def speak(client: BridgeClient, text: str, lang: str, rate: float = 0.5,
           voice: str | None = None, effect: str | None = None) -> dict:
     """Voix réglée (`voice`) : PC (Piper + /v1/play) ou iPhone ; repli sur l'iPhone."""
@@ -76,8 +95,11 @@ def speak(client: BridgeClient, text: str, lang: str, rate: float = 0.5,
     if engine == "iphone":
         return client.say(text, lang, rate)
     try:
-        wav = voice_core.synthesize(text, voice, effect, rate)
-        res = client.post_json("/v1/play", {"audio_b64": voice_core.wav_b64(wav)}, timeout=120)
+        if engine == "server":
+            res = _speak_pipelined(client, text, voice, lang)
+        else:
+            wav = voice_core.synthesize(text, voice, effect, rate)
+            res = client.post_json("/play", {"audio_b64": voice_core.wav_b64(wav)}, timeout=120)
         res.setdefault("spoken", res.get("played", True))
         res["voice"] = voice
         return res

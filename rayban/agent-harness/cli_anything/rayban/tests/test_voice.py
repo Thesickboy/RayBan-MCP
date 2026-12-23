@@ -46,7 +46,7 @@ def test_pc_voice_plays_wav(monkeypatch):
     monkeypatch.setattr(voice, "synthesize", lambda *a, **k: b"RIFF....WAVE")
     c = FakeClient()
     res = audio.speak(c, "salut", "fr-FR", 0.5, "piper:x", "jarvis")
-    assert res["voice"] == "piper:x" and c.calls[0][0] == "/v1/play"
+    assert res["voice"] == "piper:x" and c.calls[0][0] == "/play"
 
 
 def test_fallbacks(monkeypatch):
@@ -57,7 +57,7 @@ def test_fallbacks(monkeypatch):
     assert res["voice"] == "iphone" and "Piper absent" in res["voice_fallback"]
 
     monkeypatch.setattr(voice, "synthesize", lambda *a, **k: b"RIFF")
-    old_app = FakeClient(BridgeError("not_found", "/v1/play", 404))
+    old_app = FakeClient(BridgeError("not_found", "/play", 404))
     res = audio.speak(old_app, "salut", "fr-FR", 0.5, "piper:x", "none")
     assert res["voice"] == "iphone" and "ancienne" in res["voice_fallback"]
 
