@@ -15,6 +15,9 @@ import Speech
 final class AudioService: NSObject {
   private let synthesizer = AVSpeechSynthesizer()
   private var speechWaiter: CheckedContinuation<Void, Never>?
+  private var currentUtterance: ObjectIdentifier?
+  /// Une seule opération audio à la fois (écoute, voix iPhone, son du PC) : sinon une
+  /// alerte qui parle pendant une écoute change la catégorie et casse l'enregistrement.
   private var busy = false
   private var keepAlive: AVAudioPlayer?
   private(set) var backgroundAudio = false
@@ -27,8 +30,16 @@ final class AudioService: NSObject {
     center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
       [weak self] note in
       let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-      guard raw == AVAudioSession.InterruptionType.ended.rawValue else { return }
-      Task { @MainActor in self?.resumeBackgroundAudio(reason: "fin d'interruption") }
+      Task { @MainActor in
+        if raw == AVAudioSession.InterruptionType.began.rawValue {
+          // Appel, Siri, alarme : iOS a coupé notre session. La fin n'est pas toujours
+          // signalée : on le note pour que la réouverture de l'app relance l'audio.
+          self?.backgroundAudio = false
+          self?.log("audio : interrompu par iOS")
+        } else {
+          self?.resumeBackgroundAudio(reason: "fin d'interruption")
+        }
+      }
     }
     center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
                        queue: .main) { [weak self] _ in
@@ -55,6 +66,9 @@ final class AudioService: NSObject {
     }
   }
 
+  /// Vrai seulement si le son silencieux tourne vraiment (sinon iOS suspendra l'app).
+  var backgroundHealthy: Bool { backgroundAudio && keepAlive?.isPlaying == true }
+
   private func resumeBackgroundAudio(reason: String) {
     guard keepAlive != nil || backgroundAudio else { return }
     log("audio : reprise (\(reason))")
@@ -69,6 +83,7 @@ final class AudioService: NSObject {
   /// Après une écoute ou une phrase : revenir en veille sans couper la session.
   private func backToIdle() {
     let session = AVAudioSession.sharedInstance()
+    try? session.setPreferredInput(nil)
     if backgroundAudio {
       try? idleCategory()
       if keepAlive?.isPlaying == false { _ = keepAlive?.play() }
@@ -93,31 +108,47 @@ final class AudioService: NSObject {
     return player
   }
 
-  /// Essaie les options voulues, puis de moins en moins exigeantes (arrière-plan).
-  static func setCategoryFallback(_ session: AVAudioSession, _ category: AVAudioSession.Category,
-                                  mode: AVAudioSession.Mode,
-                                  preferred: AVAudioSession.CategoryOptions) throws {
-    var tries: [AVAudioSession.CategoryOptions] = [preferred]
-    var mixed = preferred.subtracting(.duckOthers); mixed.insert(.mixWithOthers)
-    tries.append(mixed)
-    if mode != .default { tries.append(mixed) }  // même options, mode par défaut
-    for (i, options) in tries.enumerated() {
+  /// Règle la catégorie ET active la session, en essayant des réglages de moins en moins
+  /// exigeants : en arrière-plan, c'est l'activation qui échoue (« !int »), pas la catégorie.
+  static func prepare(_ session: AVAudioSession, _ category: AVAudioSession.Category,
+                      _ tries: [(AVAudioSession.Mode, AVAudioSession.CategoryOptions)]) throws {
+    var last: Error?
+    for (mode, options) in tries {
       do {
-        try session.setCategory(category, mode: i == 2 ? .default : mode, options: options)
+        try session.setCategory(category, mode: mode, options: options)
+        try session.setActive(true)
         return
       } catch {
-        if i == tries.count - 1 { throw BridgeFailure.background }
+        last = error
       }
     }
+    throw background(last)
   }
 
-  /// Traduit l'erreur d'activation d'iOS en consigne claire.
-  static func activate(_ session: AVAudioSession) throws {
-    do {
-      try session.setActive(true)
-    } catch {
-      throw BridgeFailure.background
+  /// Consigne claire, avec le code d'iOS pour le diagnostic.
+  static func background(_ error: Error?) -> BridgeFailure {
+    guard let ns = error as NSError? else { return .background }
+    return BridgeFailure(status: 409, code: BridgeFailure.background.code,
+                         message: BridgeFailure.background.message + " (code iOS \(ns.code))")
+  }
+
+  /// Parler par-dessus les autres apps : baisser leur son si iOS le permet (premier plan).
+  static func playbackTries() -> [(AVAudioSession.Mode, AVAudioSession.CategoryOptions)] {
+    var tries: [(AVAudioSession.Mode, AVAudioSession.CategoryOptions)] = []
+    if UIApplication.shared.applicationState == .active { tries.append((.spokenAudio, [.duckOthers])) }
+    tries.append((.spokenAudio, [.mixWithOthers]))
+    tries.append((.default, [.mixWithOthers]))
+    return tries
+  }
+
+  /// Attend son tour (une opération audio à la fois).
+  private func acquire(waitUpTo seconds: Double) async throws {
+    let deadline = Date().addingTimeInterval(seconds)
+    while busy {
+      if Date() > deadline { throw BridgeFailure.busy }
+      try? await Task.sleep(nanoseconds: 50_000_000)
     }
+    busy = true
   }
 
   // MARK: - Permissions
@@ -164,22 +195,44 @@ final class AudioService: NSObject {
 
   func listen(seconds: Double, lang: String, transcribe: Bool, source: String,
               phrase: PhraseOptions? = nil, cue: Bool = false, hints: [String] = []) async throws -> ListenResult {
-    guard !busy else { throw BridgeFailure.busy }
-    busy = true
-    defer { busy = false }
     guard AVAudioApplication.shared.recordPermission == .granted else {
       throw BridgeFailure.micPermission
     }
+    try await acquire(waitUpTo: 3)
+    defer { busy = false }
 
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
-    try Self.setCategoryFallback(session, .playAndRecord, mode: .default,
-                                 preferred: [.allowBluetoothHFP, .mixWithOthers])
-    try Self.activate(session)
+    // "phone" : micro de l'iPhone, son des lunettes laissé en A2DP (haute qualité) :
+    // la musique n'est pas coupée par le passage du Bluetooth en mode appel.
+    // En "auto", app en arrière-plan avec de la musique : iOS refuse le mode appel
+    // des lunettes (« !int ») ; on prend alors directement le micro de l'iPhone.
+    var phoneMic = source == "phone"
+    if source == "auto" && UIApplication.shared.applicationState != .active && session.isOtherAudioPlaying {
+      phoneMic = true
+    }
+    let phoneOptions: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .mixWithOthers, .defaultToSpeaker]
+    if phoneMic {
+      try Self.prepare(session, .playAndRecord, [(.default, phoneOptions)])
+    } else {
+      do {
+        try Self.prepare(session, .playAndRecord, [(.default, [.allowBluetoothHFP, .mixWithOthers])])
+      } catch let failure as BridgeFailure where source == "auto" && failure.code == "app_in_background" {
+        phoneMic = true
+        try Self.prepare(session, .playAndRecord, [(.default, phoneOptions)])
+      }
+    }
     var used = "phone"
-    if let glasses = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
+    if phoneMic {
+      if let builtIn = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+        try? session.setPreferredInput(builtIn)
+      }
+    } else if let glasses = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
       try session.setPreferredInput(glasses)
       used = "bluetooth"
+      // Le Bluetooth met ~0,5 s à passer en mode appel : sans attendre, le bip et
+      // les premiers mots sont perdus.
+      try? await Task.sleep(nanoseconds: 450_000_000)
     } else if source != "auto" {
       throw BridgeFailure(status: 409, code: "no_device",
                           message: "Aucun micro Bluetooth : les lunettes ne sont pas reliées en audio à l'iPhone.")
@@ -269,23 +322,27 @@ final class AudioService: NSObject {
     request.shouldReportPartialResults = false
     request.contextualStrings = hints
     request.requiresOnDeviceRecognition = preferOnDevice && recognizer.supportsOnDeviceRecognition
+    let once = Once<String>()
     return try await withCheckedThrowingContinuation { cont in
-      var done = false
-      recognizer.recognitionTask(with: request) { result, error in
-        if done { return }
+      once.set(cont)
+      let task = recognizer.recognitionTask(with: request) { result, error in
         if let result, result.isFinal {
-          done = true
-          cont.resume(returning: result.bestTranscription.formattedString)
+          once.finish(.success(result.bestTranscription.formattedString))
         } else if let error {
-          done = true
           // Silence : Apple renvoie une erreur « No speech detected » → transcription vide.
           let ns = error as NSError
           if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203) {
-            cont.resume(returning: "")
+            once.finish(.success(""))
           } else {
-            cont.resume(throwing: error)
+            once.finish(.failure(error))
           }
         }
+      }
+      // Sans limite, une reconnaissance bloquée (réseau, arrière-plan) garderait l'app
+      // occupée : après 15 s on abandonne, comme un silence.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+        _ = recognizer  // garde la reconnaissance en vie jusque-là
+        if once.finish(.success("")) { task.cancel() }
       }
     }
   }
@@ -293,16 +350,13 @@ final class AudioService: NSObject {
   // MARK: - Parler
 
   func say(text: String, lang: String, rate: Float) async throws -> (duration: Double, route: String) {
+    try await acquire(waitUpTo: 45)
+    defer { busy = false }
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
     // En arrière-plan, iOS refuse de baisser le son des autres apps (« !int ») :
     // on parle alors par-dessus, sans les baisser.
-    if UIApplication.shared.applicationState == .active {
-      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-    } else {
-      try Self.setCategoryFallback(session, .playback, mode: .spokenAudio, preferred: [.duckOthers])
-    }
-    try Self.activate(session)
+    try Self.prepare(session, .playback, Self.playbackTries())
     let route = Self.routeText()
 
     let utterance = AVSpeechUtterance(string: text)
@@ -313,12 +367,16 @@ final class AudioService: NSObject {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
       speechWaiter?.resume()
       speechWaiter = cont
+      currentUtterance = ObjectIdentifier(utterance)
       synthesizer.speak(utterance)
     }
     return (Date().timeIntervalSince(start), route)
   }
 
-  fileprivate func speechEnded() {
+  /// Seule la fin de LA phrase en cours compte (l'annulation d'une ancienne arrive en retard).
+  fileprivate func speechEnded(_ id: ObjectIdentifier) {
+    guard id == currentUtterance else { return }
+    currentUtterance = nil
     speechWaiter?.resume()
     speechWaiter = nil
   }
@@ -329,14 +387,11 @@ final class AudioService: NSObject {
 extension AudioService {
   /// Joue un fichier audio (WAV, MP3, M4A…) envoyé par le PC, dans les lunettes.
   func play(_ data: Data) async throws -> (duration: Double, route: String) {
+    try await acquire(waitUpTo: 45)
+    defer { busy = false }
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
-    if UIApplication.shared.applicationState == .active {
-      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-    } else {
-      try Self.setCategoryFallback(session, .playback, mode: .spokenAudio, preferred: [.duckOthers])
-    }
-    try Self.activate(session)
+    try Self.prepare(session, .playback, Self.playbackTries())
     let route = Self.routeText()
     let player: AVAudioPlayer
     do {
@@ -378,10 +433,34 @@ final class PlaybackWaiter: NSObject, AVAudioPlayerDelegate, @unchecked Sendable
 
 extension AudioService: AVSpeechSynthesizerDelegate {
   nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-    Task { @MainActor in self.speechEnded() }
+    let id = ObjectIdentifier(u)
+    Task { @MainActor in self.speechEnded(id) }
   }
 
   nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) {
-    Task { @MainActor in self.speechEnded() }
+    let id = ObjectIdentifier(u)
+    Task { @MainActor in self.speechEnded(id) }
+  }
+}
+
+/// Reprend une continuation une seule fois, quel que soit le premier arrivé.
+final class Once<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cont: CheckedContinuation<T, Error>?
+  private var done = false
+
+  func set(_ c: CheckedContinuation<T, Error>) {
+    lock.lock(); cont = c; lock.unlock()
+  }
+
+  /// Vrai si c'est cet appel qui a terminé.
+  @discardableResult
+  func finish(_ result: Result<T, Error>) -> Bool {
+    lock.lock()
+    guard !done, let c = cont else { lock.unlock(); return false }
+    done = true; cont = nil
+    lock.unlock()
+    c.resume(with: result)
+    return true
   }
 }

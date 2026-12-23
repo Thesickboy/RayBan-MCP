@@ -35,7 +35,10 @@ final class BridgeModel {
   /// App au premier plan : seul moment où iOS permet d'activer l'audio d'arrière-plan.
   func becameActive() {
     refreshAddress()
-    if !audio.backgroundAudio { audio.startBackgroundAudio() }
+    // Après un appel ou Siri, le son silencieux peut être arrêté sans qu'iOS le dise :
+    // on vérifie qu'il tourne vraiment, pas seulement qu'il a déjà tourné.
+    if !audio.backgroundHealthy { audio.startBackgroundAudio() }
+    server?.ensureRunning()
   }
 
   static func newToken() -> String {
@@ -134,7 +137,7 @@ final class BridgeModel {
         guard (1...60).contains(seconds) else { throw BridgeFailure.badRequest("seconds doit être entre 1 et 60") }
         let lang = body["lang"] as? String ?? "fr-FR"
         let source = body["source"] as? String ?? "auto"
-        guard ["auto", "glasses", "bluetooth"].contains(source) else { throw BridgeFailure.badRequest("source invalide") }
+        guard ["auto", "glasses", "bluetooth", "phone"].contains(source) else { throw BridgeFailure.badRequest("source invalide") }
         var phrase: AudioService.PhraseOptions?
         if body["until_silence"] as? Bool ?? false {
           let silence = (body["silence_s"] as? Double) ?? 1.2
@@ -212,7 +215,7 @@ final class BridgeModel {
       "stream": streamInfo(),
       "camera_available": glasses.isRegistered && connected && !glasses.wifiCameraFailed,
       "audio_route": AudioService.routeText(),
-      "background_audio": audio.backgroundAudio,
+      "background_audio": audio.backgroundHealthy,
       "can_play": true,
     ]
   }

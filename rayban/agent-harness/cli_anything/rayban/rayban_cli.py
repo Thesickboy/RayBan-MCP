@@ -156,18 +156,20 @@ def config_show(ctx):
 @click.option("--notify-min-seconds", default=None, type=int,
               help="Annoncer la fin d'une session seulement après N secondes de travail.")
 @click.option("--voice", default=None,
-              help="iphone, ou piper:<voix> (ex. piper:fr_FR-tom-medium, voix fabriquée sur le PC).")
+              help="iphone, piper:<voix> (ex. piper:fr_FR-tom-medium) ou server:<url> (voix clonée).")
 @click.option("--voice-effect", type=click.Choice(["jarvis", "none"]), default=None,
               help="Effet sur la voix du PC : jarvis (grave, façon IA) ou none.")
+@click.option("--sleep-mic", type=click.Choice(["glasses", "phone"]), default=None,
+              help="Micro de talk en veille : glasses, ou phone (la musique n'est pas coupée).")
 @click.pass_context
 def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url,
-               claude_access, claude_dirs, notify_min_seconds, voice, voice_effect):
+               claude_access, claude_dirs, notify_min_seconds, voice, voice_effect, sleep_mic):
     """Enregistre des valeurs dans le fichier de configuration."""
     updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
                "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
                "ollama_url": ollama_url, "claude_access": claude_access, "claude_dirs": claude_dirs,
                "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds),
-               "voice": voice, "voice_effect": voice_effect}
+               "voice": voice, "voice_effect": voice_effect, "sleep_mic": sleep_mic}
     updates = {k: v for k, v in updates.items() if v is not None}
     if voice is not None:
         from cli_anything.rayban.core import voice as voice_core
@@ -387,9 +389,11 @@ def talk_printer(ctx):
 @click.option("--keyboard", is_flag=True, help="Taper au lieu de parler (sans lunettes).")
 @click.option("--access", type=click.Choice(config_core.ACCESS), default=None,
               help="Ce que Claude peut faire : web, ou pc (vue, fichiers, commandes, sessions).")
+@click.option("--sleep-mic", type=click.Choice(["glasses", "phone"]), default=None,
+              help="Micro en veille : glasses, ou phone (la musique dans les lunettes n'est pas coupée).")
 @click.pass_context
 def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max_seconds,
-         idle_exit, keyboard, access):
+         idle_exit, keyboard, access, sleep_mic):
     """Discuter à voix haute avec Claude ou le modèle local, dans les lunettes."""
     cfg = get_cfg(ctx)
     for key, val in (("brain", brain), ("claude_model", claude_model),
@@ -401,7 +405,8 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
 
     def do():
         io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
-            make_client(ctx), cfg["lang"], max_seconds, silence)
+            make_client(ctx), cfg["lang"], max_seconds, silence,
+            sleep_mic=sleep_mic or cfg.get("sleep_mic", "glasses"))
         conv = talk_core.Conversation(io, brain_core.make_brains(cfg), cfg["brain"], always_name,
                                       talk_printer(ctx), idle_exit, inbox=notify_core.take)
         with notify_core.talk_session():

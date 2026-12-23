@@ -270,6 +270,8 @@ final class GlassesController {
 
   // MARK: - Photo
 
+  @ObservationIgnored private var photoGeneration = 0
+
   func takePhoto(timeout: TimeInterval) async throws -> Data {
     let wasStreaming = camera != nil && streamState == .streaming
     if !wasStreaming {
@@ -278,6 +280,8 @@ final class GlassesController {
     defer { if !wasStreaming { stopStream() } }
     guard photoWaiter == nil else { throw BridgeFailure.busy }
     guard let stream = camera?.stream else { throw BridgeFailure.noFrame }
+    photoGeneration += 1
+    let generation = photoGeneration
     let data: Data = try await withCheckedThrowingContinuation { cont in
       photoWaiter = cont
       if !stream.capturePhoto(format: .jpeg) {
@@ -287,6 +291,8 @@ final class GlassesController {
       }
       Task { @MainActor [weak self] in
         try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+        // Le minuteur d'une ancienne photo ne doit pas faire échouer la suivante.
+        guard self?.photoGeneration == generation else { return }
         self?.failPhoto(BridgeFailure.timeout("photo"))
       }
     }

@@ -226,7 +226,7 @@ cli-anything-rayban config show              # réglages effectifs et leur origi
 
 Variables d'environnement : `RAYBAN_BRIDGE_URL`, `RAYBAN_BRIDGE_TOKEN`, `RAYBAN_CAPTURES_DIR`,
 `RAYBAN_LANG` (défaut `fr-FR`), `RAYBAN_CLAUDE_ACCESS` (`web` ou `pc`), `RAYBAN_CLAUDE_DIRS`,
-`RAYBAN_NOTIFY_MIN_SECONDS`, `RAYBAN_VOICE`, `RAYBAN_VOICE_EFFECT`, `RAYBAN_CONFIG`.
+`RAYBAN_NOTIFY_MIN_SECONDS`, `RAYBAN_VOICE`, `RAYBAN_VOICE_EFFECT`, `RAYBAN_SLEEP_MIC`, `RAYBAN_CONFIG`.
 
 ### Voix personnalisée (façon Jarvis)
 
@@ -246,6 +246,27 @@ L'effet `jarvis` (par défaut) rend la voix un peu plus grave, avec un léger re
 peu de pièce. Toutes les phrases l'utilisent : conversation, alertes, `glasses_say`. Il faut une
 version récente de RayBan Bridge (`/v1/play`) ; avec une ancienne app, ou si Piper échoue, la voix
 de l'iPhone prend le relais pour qu'aucune alerte ne se perde.
+
+**Voix clonée (carte graphique NVIDIA).** `tools/qwen_voice_server.py` garde
+[faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/) (Qwen3-TTS accéléré) en mémoire et imite
+un enregistrement de référence de 5 à 15 s que tu as le droit d'utiliser. À installer dans un
+environnement Python à part (il impose `transformers==5.15.1`), voir l'en-tête du script, puis :
+
+```bash
+python tools/qwen_voice_server.py --ref ma-voix.wav --ref-text "Texte exact dit dans ma-voix.wav." --port 8791
+cli-anything-rayban config set --voice server:http://127.0.0.1:8791 --voice-effect none
+```
+
+La première phrase après le démarrage prend environ 15 s ; ensuite le petit modèle 0.6B parle plus
+vite que le temps réel sur une GTX 1080 Ti (environ 1 s avant le premier mot). Les réponses sont
+découpées en phrases : la suivante se calcule pendant que la précédente est jouée. Le serveur
+n'écoute que sur `127.0.0.1`.
+
+**Musique pendant la conversation.** Ouvrir le micro des lunettes fait passer le Bluetooth en mode
+« appel » : la musique se coupe ou perd en qualité. `config set --sleep-mic phone` (ou
+`talk --sleep-mic phone`) écoute le mot de réveil avec le micro de l'iPhone pendant la veille : la
+musique reste en haute qualité ; garde l'iPhone près de toi. App en arrière-plan pendant qu'une autre
+app joue du son : iOS refuse de toute façon le micro des lunettes, le pont prend celui de l'iPhone.
 
 ### Mode conversation (mains libres)
 

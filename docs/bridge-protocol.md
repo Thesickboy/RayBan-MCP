@@ -24,10 +24,10 @@ L'app iPhone est le **serveur**. Elle affiche à l'écran son adresse
 | `permission_denied` | 403 | permission caméra / micro refusée dans Meta AI |
 | `camera_unavailable` | 409 | la caméra ne peut pas démarrer (WiFi des lunettes, capacité Hotspot absente…) |
 | `no_frame` | 409 | pas encore d'image dans le flux |
-| `busy` | 409 | une capture est déjà en cours |
+| `busy` | 409 | une capture est déjà en cours (les écoutes, voix et sons attendent leur tour : 3 s pour une écoute, 45 s pour `say`/`play`) |
 | `app_in_background` | 409 | iOS refuse le son : l'audio d'arrière-plan a été coupé (appel, autre app…), rouvrir l'app |
 | `timeout` | 504 | les lunettes n'ont pas répondu à temps |
-| `bad_request` | 400 | paramètre invalide |
+| `bad_request` | 400 | paramètre invalide (413 si la requête dépasse 25 Mo) |
 | `internal` | 500 | autre erreur (message = description du SDK) |
 
 ## Routes
@@ -76,14 +76,19 @@ le pont démarre le flux tout seul s'il était arrêté, puis le laisse dans son
 d'origine). `200` `Content-Type: image/jpeg`, en-têtes `X-Width`, `X-Height`.
 
 ### `POST /v1/listen`
-Corps : `{"seconds": 5, "lang": "fr-FR", "transcribe": true, "source": "auto|glasses|bluetooth"}`
+Corps : `{"seconds": 5, "lang": "fr-FR", "transcribe": true, "source": "auto|glasses|bluetooth|phone"}`
 - `seconds` : 1 à 60.
 - `source` :
   - `glasses` / `bluetooth` : micro des lunettes, vues comme casque Bluetooth (HFP)
     de l'iPhone — c'est ce que fait l'exemple officiel `CameraAccess` de Meta, et ça
     marche sans la capacité Hotspot. Erreur `no_device` si aucun micro Bluetooth ;
+  - `phone` : micro de l'iPhone ; les lunettes restent en Bluetooth haute qualité
+    (A2DP), la musique n'est pas coupée ;
   - `auto` (défaut) : micro des lunettes s'il est là, sinon micro de l'iPhone
-    (`source` vaut alors `phone` dans la réponse).
+    (`source` vaut alors `phone` dans la réponse). App en arrière-plan pendant
+    qu'une autre app joue du son : iOS refuse le mode appel des lunettes, le pont
+    prend alors le micro de l'iPhone.
+- La transcription s'arrête au bout de 15 s (résultat vide) si la reconnaissance bloque.
 - La transcription est faite sur l'iPhone (reconnaissance vocale d'Apple).
 - Champs facultatifs (mode conversation) ; un pont plus ancien les ignore :
   - `until_silence` (défaut `false`) : s'arrête quand la personne se tait. `seconds`

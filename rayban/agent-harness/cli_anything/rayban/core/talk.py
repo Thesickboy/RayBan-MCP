@@ -53,14 +53,18 @@ class GlassesIO:
     """Micro et haut-parleur des lunettes, via le pont."""
 
     def __init__(self, client: BridgeClient, lang: str, max_seconds: float = 30,
-                 silence_s: float = 1.2, wait_s: float = 8, source: str = "auto"):
-        self.client, self.lang, self.source = client, lang, source
+                 silence_s: float = 1.2, wait_s: float = 8, source: str = "auto",
+                 sleep_mic: str = "glasses"):
+        self.client, self.lang, self.source, self.sleep_mic = client, lang, source, sleep_mic
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
 
     def listen(self, cue: bool = True) -> str:
         # Pas de bip en veille : il reviendrait toutes les quelques secondes.
+        # En veille avec sleep_mic=phone : micro de l'iPhone, les lunettes restent en
+        # haute qualité (le micro des lunettes fait passer le Bluetooth en mode appel).
+        source = "phone" if (not cue and self.sleep_mic == "phone") else self.source
         return audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
-                                   self.wait_s, self.source, HINTS, cue).get("transcript") or ""
+                                   self.wait_s, source, HINTS, cue).get("transcript") or ""
 
     def say(self, text: str) -> None:
         for part in chunks(for_speech(text)):

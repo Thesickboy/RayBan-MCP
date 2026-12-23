@@ -7,7 +7,7 @@ import base64
 from cli_anything.rayban.core import media
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
 
-SOURCES = ("auto", "glasses", "bluetooth")  # réponse : "bluetooth" ou "phone"
+SOURCES = ("auto", "glasses", "bluetooth", "phone")  # réponse : "bluetooth" ou "phone"
 
 
 def listen(client: BridgeClient, seconds: float, lang: str, captures_dir: str,

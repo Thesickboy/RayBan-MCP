@@ -377,6 +377,26 @@ RayBan Bridge (`/v1/play`); with an older app, or if Piper fails, the iPhone voi
 alert is lost. Other voices: `voice install <name>` with any name from the
 [Piper voice list](https://huggingface.co/rhasspy/piper-voices).
 
+**Cloned voice (NVIDIA GPU).** `tools/qwen_voice_server.py` keeps
+[faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/) (Qwen3-TTS with CUDA graphs) loaded and
+imitates a 5 to 15 s reference recording that you have the right to use. Install it in its own
+virtual environment (it pins `transformers==5.15.1`), see the header of the script, then:
+
+```bash
+python tools/qwen_voice_server.py --ref my-voice.wav --ref-text "Exact words said in my-voice.wav." --port 8791
+cli-anything-rayban config set --voice server:http://127.0.0.1:8791 --voice-effect none
+```
+
+The first sentence after start-up takes about 15 s; after that the small 0.6B model speaks faster than
+real time on a GTX 1080 Ti (about 1 s before the first word). Answers are split into sentences and the
+next one is generated while the current one plays. The server only listens on `127.0.0.1`.
+
+**Music while talking.** Opening the glasses' microphone switches Bluetooth to "call" mode, which cuts
+or degrades music. `config set --sleep-mic phone` (or `talk --sleep-mic phone`) listens for the wake
+word with the iPhone microphone while the conversation is asleep, so music stays in high quality; keep
+the iPhone close. When the app is in the background and another app plays audio, iOS refuses the
+glasses' microphone anyway and the bridge falls back to the iPhone one.
+
 ### Configuration
 
 Precedence: command-line options › environment variables › config file › defaults.
@@ -394,8 +414,9 @@ Precedence: command-line options › environment variables › config file › d
 | What Claude can do in `talk` | `--claude-access` (`web` / `pc`) | `RAYBAN_CLAUDE_ACCESS` | `web` |
 | Folders readable in `pc` mode (`;`-separated) | `--claude-dirs` | `RAYBAN_CLAUDE_DIRS` | your home folder |
 | Minimum work time before "session finished" | `--notify-min-seconds` | `RAYBAN_NOTIFY_MIN_SECONDS` | `60` |
-| Voice (`iphone` or `piper:<voice>`) | `--voice` | `RAYBAN_VOICE` | `iphone` |
+| Voice (`iphone`, `piper:<voice>` or `server:<url>`) | `--voice` | `RAYBAN_VOICE` | `iphone` |
 | Effect on the computer voice (`jarvis` / `none`) | `--voice-effect` | `RAYBAN_VOICE_EFFECT` | `jarvis` |
+| Microphone while `talk` is asleep (`glasses` / `phone`) | `--sleep-mic` | `RAYBAN_SLEEP_MIC` | `glasses` |
 | Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
 
 `cli-anything-rayban config show` prints the effective values and where each comes from (token

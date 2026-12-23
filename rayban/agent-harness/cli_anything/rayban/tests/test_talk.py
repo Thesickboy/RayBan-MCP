@@ -234,3 +234,24 @@ def test_cli_talk_json(tmp_path, ollama):
     assert p.returncode == 0, p.stderr
     assert events[-1] == {"event": "end", "turns": 1, "brain": "ollama"}
     assert state.said[0] == "Salut de l'éléphant"
+
+
+def test_sleep_mic_phone_only_while_asleep():
+    from cli_anything.rayban.core import talk as talk_core
+
+    class Client:
+        def __init__(self):
+            self.sources = []
+
+        def listen_phrase(self, max_s, silence, wait, lang, source, hints, cue=True):
+            self.sources.append((source, cue))
+            return {"transcript": ""}
+
+    c = Client()
+    io = talk_core.GlassesIO(c, "fr-FR", sleep_mic="phone")
+    io.listen(cue=True)    # réveillé : micro des lunettes (auto), avec bip
+    io.listen(cue=False)   # en veille : micro de l'iPhone, sans bip
+    assert c.sources == [("auto", True), ("phone", False)]
+    io2 = talk_core.GlassesIO(Client(), "fr-FR")
+    io2.listen(cue=False)
+    assert io2.client.sources == [("auto", False)]
