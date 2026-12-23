@@ -31,7 +31,7 @@ struct RayBanBridgeApp: App {
           Task { await model.glasses.handleURL(url) }
         }
         .onChange(of: scenePhase) { _, phase in
-          if phase == .active { model.refreshAddress() }
+          if phase == .active { model.becameActive() }
         }
     }
   }

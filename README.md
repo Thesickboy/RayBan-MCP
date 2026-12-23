@@ -281,8 +281,11 @@ Speak after the beep; the sentence ends when you stop talking, and the answer is
   load can take a minute or more from a hard drive; it then stays loaded for 30 minutes.
 - Each brain has **its own history**: what you tell the local model is never passed on to Claude.
 - Requires an up-to-date RayBan Bridge app; an older one records for the full `--max-seconds`.
-- **Keep RayBan Bridge open on screen.** If the iPhone locks or you switch apps, iOS cuts the
-  microphone and the bridge answers `internal: Session activation failed`: reopen the app.
+- **Background:** recent RayBan Bridge builds keep a silent audio session running, so speaking in
+  the glasses (`say`, alerts) keeps working with the app in the background or the iPhone locked.
+  Listening may still need the app on screen. If a call or another app cuts the audio, the bridge
+  answers `app_in_background`: reopen the app once. Older builds answered
+  `internal: Session activation failed` in that case.
 
 #### Let Claude see and use your computer (`--access pc`)
 
@@ -408,6 +411,7 @@ take real time.
 | `not_registered` | Tap « Connecter les lunettes » and approve in Meta AI. Is Meta AI developer mode on? |
 | `no_device` | Glasses off, in their case, or not connected to the iPhone. |
 | `camera_unavailable` | The camera link failed: Wi-Fi with `RayBanBridge.ipa` (needs a paid account), Bluetooth with `RayBanBridge-gratuit.ipa` (experimental). |
+| `app_in_background` / `Session activation failed` | iOS blocked the audio: open RayBan Bridge on screen once. `status` lists it when `background_audio` is off. |
 | `permission_denied` | Allow camera / microphone / speech recognition in the app or in iOS Settings. |
 | Empty transcript | Set `lang` to the language you speak, and check with `status` that the audio route is the glasses. |
 | App stops opening after a week | The free Apple ID signature expired: reinstall with Sideloadly. |

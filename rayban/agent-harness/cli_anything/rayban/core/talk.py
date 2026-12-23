@@ -251,7 +251,7 @@ class Conversation:
             except BridgeError as e:
                 failures += 1
                 # Coupure WiFi passagère : réessayer. Jeton faux, micro refusé… : arrêter.
-                if e.code not in ("unreachable", "timeout", "busy", "internal") \
+                if e.code not in ("unreachable", "timeout", "busy", "internal", "app_in_background") \
                         or failures >= MAX_BRIDGE_FAILURES:
                     raise
                 self.emit("error", text=e.message, brain=self.current)

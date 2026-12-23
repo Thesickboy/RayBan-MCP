@@ -4,15 +4,101 @@ import Speech
 
 /// Micro des lunettes (Bluetooth HFP, comme l'exemple CameraAccess de Meta),
 /// transcription (reconnaissance vocale d'Apple) et synthèse vocale.
+///
+/// Arrière-plan : iOS refuse d'*activer* une session audio quand l'app n'est pas au
+/// premier plan (« Session activation failed »). On garde donc la session active en
+/// permanence avec un son silencieux en boucle (mode `audio` d'UIBackgroundModes) :
+/// l'app n'est pas suspendue, le serveur HTTP reste joignable, et `say` marche écran
+/// verrouillé. Après chaque phrase on revient à ce mode « veille » au lieu de couper.
 @MainActor
 final class AudioService: NSObject {
   private let synthesizer = AVSpeechSynthesizer()
   private var speechWaiter: CheckedContinuation<Void, Never>?
   private var busy = false
+  private var keepAlive: AVAudioPlayer?
+  private(set) var backgroundAudio = false
+  var log: (String) -> Void = { _ in }
 
   override init() {
     super.init()
     synthesizer.delegate = self
+    let center = NotificationCenter.default
+    center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
+      [weak self] note in
+      let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+      guard raw == AVAudioSession.InterruptionType.ended.rawValue else { return }
+      Task { @MainActor in self?.resumeBackgroundAudio(reason: "fin d'interruption") }
+    }
+    center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
+                       queue: .main) { [weak self] _ in
+      Task { @MainActor in
+        self?.keepAlive = nil
+        self?.resumeBackgroundAudio(reason: "services audio relancés")
+      }
+    }
+  }
+
+  // MARK: - Arrière-plan
+
+  /// À appeler au démarrage, app au premier plan (seul moment où l'activation est permise).
+  func startBackgroundAudio() {
+    do {
+      try idleCategory()
+      try AVAudioSession.sharedInstance().setActive(true)
+      if keepAlive == nil { keepAlive = try Self.silentPlayer() }
+      backgroundAudio = keepAlive?.play() ?? false
+      log(backgroundAudio ? "audio en arrière-plan : actif" : "audio en arrière-plan : échec")
+    } catch {
+      backgroundAudio = false
+      log("audio en arrière-plan impossible : \(error.localizedDescription)")
+    }
+  }
+
+  private func resumeBackgroundAudio(reason: String) {
+    guard keepAlive != nil || backgroundAudio else { return }
+    log("audio : reprise (\(reason))")
+    startBackgroundAudio()
+  }
+
+  /// Mode veille : lecture seule, mélangée aux autres apps (musique, appels non coupés).
+  private func idleCategory() throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+  }
+
+  /// Après une écoute ou une phrase : revenir en veille sans couper la session.
+  private func backToIdle() {
+    let session = AVAudioSession.sharedInstance()
+    if backgroundAudio {
+      try? idleCategory()
+      if keepAlive?.isPlaying == false { _ = keepAlive?.play() }
+    } else {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+
+  /// Une seconde de silence, jouée en boucle.
+  private static func silentPlayer() throws -> AVAudioPlayer {
+    let rate = 16_000.0
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate))
+    else { throw BridgeFailure(status: 500, code: "internal", message: "Tampon audio impossible.") }
+    buffer.frameLength = buffer.frameCapacity  // déjà rempli de zéros
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence.caf")
+    try write(buffer, to: url)
+    let player = try AVAudioPlayer(contentsOf: url)
+    player.numberOfLoops = -1
+    player.volume = 0
+    player.prepareToPlay()
+    return player
+  }
+
+  /// Traduit l'erreur d'activation d'iOS en consigne claire.
+  static func activate(_ session: AVAudioSession) throws {
+    do {
+      try session.setActive(true)
+    } catch {
+      throw BridgeFailure.background
+    }
   }
 
   // MARK: - Permissions
@@ -67,8 +153,9 @@ final class AudioService: NSObject {
     }
 
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP])
-    try session.setActive(true)
+    defer { backToIdle() }
+    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .mixWithOthers])
+    try Self.activate(session)
     var used = "phone"
     if let glasses = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
       try session.setPreferredInput(glasses)
@@ -77,7 +164,6 @@ final class AudioService: NSObject {
       throw BridgeFailure(status: 409, code: "no_device",
                           message: "Aucun micro Bluetooth : les lunettes ne sont pas reliées en audio à l'iPhone.")
     }
-    defer { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
 
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("listen-\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -188,9 +274,9 @@ final class AudioService: NSObject {
 
   func say(text: String, lang: String, rate: Float) async throws -> (duration: Double, route: String) {
     let session = AVAudioSession.sharedInstance()
+    defer { backToIdle() }
     try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-    try session.setActive(true)
-    defer { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+    try Self.activate(session)
     let route = Self.routeText()
 
     let utterance = AVSpeechUtterance(string: text)

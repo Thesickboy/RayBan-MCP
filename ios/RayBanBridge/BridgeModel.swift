@@ -28,6 +28,13 @@ final class BridgeModel {
       UserDefaults.standard.set(token, forKey: "token")
     }
     glasses.log = { [weak self] line in self?.log(line) }
+    audio.log = { [weak self] line in self?.log(line) }
+  }
+
+  /// App au premier plan : seul moment où iOS permet d'activer l'audio d'arrière-plan.
+  func becameActive() {
+    refreshAddress()
+    if !audio.backgroundAudio { audio.startBackgroundAudio() }
   }
 
   static func newToken() -> String {
@@ -50,7 +57,7 @@ final class BridgeModel {
   // MARK: - Serveur
 
   func startServer() {
-    refreshAddress()
+    becameActive()
     guard server == nil else { return }
     let server = HTTPServer(port: Self.port) { [weak self] request in
       guard let self else { return .json(500, [:]) }
@@ -197,6 +204,7 @@ final class BridgeModel {
       "stream": streamInfo(),
       "camera_available": glasses.isRegistered && connected && !glasses.wifiCameraFailed,
       "audio_route": AudioService.routeText(),
+      "background_audio": audio.backgroundAudio,
     ]
   }
 }

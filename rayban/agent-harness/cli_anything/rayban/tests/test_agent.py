@@ -222,3 +222,25 @@ def test_install_keeps_other_hooks(tmp_path):
     assert notify.uninstall(settings)["removed"] == 3
     data = json.loads(settings.read_text(encoding="utf-8"))
     assert data["hooks"] == {"Stop": [other]}
+
+
+# -- audio d'arrière-plan signalé par le pont -----------------------------------------------
+
+class StatusClient:
+    def __init__(self, extra):
+        self.extra = extra
+
+    def ping(self):
+        return {"app": "rayban-bridge", "protocol": 1}
+
+    def status(self):
+        return {"registration": "registered", "device": {"connected": True},
+                "camera_available": True, **self.extra}
+
+
+def test_background_audio_problem():
+    from cli_anything.rayban.core import device
+    assert device.status(StatusClient({}))["problems"] == []  # ancien pont
+    assert device.status(StatusClient({"background_audio": True}))["problems"] == []
+    probs = device.status(StatusClient({"background_audio": False}))["problems"]
+    assert len(probs) == 1 and "arrière-plan" in probs[0]

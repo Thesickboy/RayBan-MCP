@@ -20,6 +20,10 @@ struct BridgeFailure: Error, Sendable {
   static let cameraPermission = BridgeFailure(
     status: 403, code: "permission_denied",
     message: "Permission caméra non accordée : appuie sur « Autoriser la caméra » dans l'app.")
+  static let background = BridgeFailure(
+    status: 409, code: "app_in_background",
+    message: "iOS bloque le son : rouvre l'app RayBan Bridge au premier plan (l'audio en "
+      + "arrière-plan a été coupé, par exemple par un appel ou une autre app).")
   static let micPermission = BridgeFailure(
     status: 403, code: "permission_denied",
     message: "Micro ou reconnaissance vocale refusés : Réglages iOS > RayBan Bridge.")

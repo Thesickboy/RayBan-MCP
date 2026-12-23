@@ -25,6 +25,7 @@ L'app iPhone est le **serveur**. Elle affiche à l'écran son adresse
 | `camera_unavailable` | 409 | la caméra ne peut pas démarrer (WiFi des lunettes, capacité Hotspot absente…) |
 | `no_frame` | 409 | pas encore d'image dans le flux |
 | `busy` | 409 | une capture est déjà en cours |
+| `app_in_background` | 409 | iOS refuse le son : l'audio d'arrière-plan a été coupé (appel, autre app…), rouvrir l'app |
 | `timeout` | 504 | les lunettes n'ont pas répondu à temps |
 | `bad_request` | 400 | paramètre invalide |
 | `internal` | 500 | autre erreur (message = description du SDK) |
@@ -47,9 +48,14 @@ L'app iPhone est le **serveur**. Elle affiche à l'écran son adresse
               "resolution": "low | medium | high", "fps": 15,
               "last_frame_age_ms": 120},
   "camera_available": true,
-  "audio_route": "glasses | phone | other"
+  "audio_route": "glasses | phone | other",
+  "background_audio": true
 }
 ```
+
+`background_audio` (facultatif, ponts récents) : la session audio reste active en
+permanence (son silencieux en boucle), si bien que `say` et l'API marchent app en
+arrière-plan ou écran verrouillé. `false` : rouvrir l'app au premier plan.
 
 ### `POST /v1/stream/start`
 Corps optionnel : `{"resolution": "low|medium|high", "fps": 2|7|15|24|30}`

@@ -255,8 +255,11 @@ Parle après le bip : la phrase se termine quand tu te tais, et la réponse est 
   chargé 30 minutes.
 - Chaque cerveau a **son propre historique** : ce que tu dis au modèle local n'est jamais transmis à Claude.
 - Il faut une app RayBan Bridge à jour : une ancienne enregistre pendant toute la durée `--max-seconds`.
-- **Laisse RayBan Bridge ouverte à l'écran.** Si l'iPhone se verrouille ou si tu changes d'app,
-  iOS coupe le micro et le pont répond `internal: Session activation failed` : rouvre l'app.
+- **Arrière-plan :** les versions récentes de RayBan Bridge gardent une session audio silencieuse,
+  donc parler dans les lunettes (`say`, alertes) marche app en arrière-plan ou iPhone verrouillé.
+  L'écoute peut encore demander l'app à l'écran. Si un appel ou une autre app coupe le son, le pont
+  répond `app_in_background` : rouvre l'app une fois. Les anciennes versions répondaient
+  `internal: Session activation failed` dans ce cas.
 
 #### Laisser Claude voir et utiliser ton ordinateur (`--access pc`)
 
@@ -338,6 +341,7 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 | `not_registered` | « Connecter les lunettes » puis accepter dans Meta AI. Mode développeur Meta AI activé ? |
 | `no_device` | Lunettes éteintes, dans l'étui, ou pas connectées à l'iPhone. |
 | `camera_unavailable` | La liaison caméra a échoué : WiFi avec `RayBanBridge.ipa` (compte payant requis), Bluetooth avec `RayBanBridge-gratuit.ipa` (expérimental). |
+| `app_in_background` / `Session activation failed` | iOS a bloqué le son : ouvre RayBan Bridge à l'écran une fois. `status` le signale quand `background_audio` est coupé. |
 | `permission_denied` | Autorise caméra / micro / reconnaissance vocale dans l'app ou les Réglages iOS. |
 | Transcription vide | Règle `lang` sur ta langue ; vérifie avec `status` que la sortie audio est bien les lunettes. |
 | L'app ne s'ouvre plus après une semaine | Signature Apple ID gratuite expirée : réinstalle avec Sideloadly. |

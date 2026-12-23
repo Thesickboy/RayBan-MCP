@@ -17,6 +17,9 @@ def status(client: BridgeClient) -> dict:
         problems.append("aucune paire de lunettes connectée (ouvre les branches, vérifie Meta AI)")
     if not st.get("camera_available", False):
         problems.append("caméra indisponible (voir camera_available dans l'app)")
+    if st.get("background_audio") is False:  # absent = ancien pont, pas de reproche
+        problems.append("audio d'arrière-plan coupé : rouvre l'app RayBan Bridge au premier plan "
+                        "(sinon les alertes ne passent pas écran verrouillé)")
     st["ready"] = {
         "camera": not problems,
         "speak": True,
