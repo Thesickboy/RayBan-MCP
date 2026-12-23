@@ -250,11 +250,21 @@ class Conversation:
                         break
                 failures = 0
             except BridgeError as e:
+                if e.code == "app_in_background":
+                    # iOS refuse le micro tant que l'app n'est pas revenue à l'écran :
+                    # on attend sans abandonner (prévenir une fois suffit).
+                    if failures == 0:
+                        self.emit("error", text=e.message, brain=self.current)
+                    failures = 1
+                    time.sleep(5)
+                    continue
                 failures += 1
                 # Coupure WiFi passagère : réessayer. Jeton faux, micro refusé… : arrêter.
-                if e.code not in ("unreachable", "timeout", "busy", "internal", "app_in_background") \
-                        or failures >= MAX_BRIDGE_FAILURES:
+                if e.code not in ("unreachable", "timeout", "busy", "internal"):
                     raise
-                self.emit("error", text=e.message, brain=self.current)
-                time.sleep(min(2 ** failures, 5) * 0.5)
+                # Une conversation de cuisine dure longtemps : on ne lâche pas pour une
+                # coupure passagère, on prévient puis on réessaie de plus en plus calmement.
+                if failures <= MAX_BRIDGE_FAILURES:
+                    self.emit("error", text=e.message, brain=self.current)
+                time.sleep(min(2 ** failures, 20) * 0.5)
         return {"turns": self.turns, "brain": self.current}
