@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import Foundation
 import Speech
 
@@ -92,6 +93,24 @@ final class AudioService: NSObject {
     return player
   }
 
+  /// Essaie les options voulues, puis de moins en moins exigeantes (arrière-plan).
+  static func setCategoryFallback(_ session: AVAudioSession, _ category: AVAudioSession.Category,
+                                  mode: AVAudioSession.Mode,
+                                  preferred: AVAudioSession.CategoryOptions) throws {
+    var tries: [AVAudioSession.CategoryOptions] = [preferred]
+    var mixed = preferred.subtracting(.duckOthers); mixed.insert(.mixWithOthers)
+    tries.append(mixed)
+    if mode != .default { tries.append(mixed) }  // même options, mode par défaut
+    for (i, options) in tries.enumerated() {
+      do {
+        try session.setCategory(category, mode: i == 2 ? .default : mode, options: options)
+        return
+      } catch {
+        if i == tries.count - 1 { throw BridgeFailure.background }
+      }
+    }
+  }
+
   /// Traduit l'erreur d'activation d'iOS en consigne claire.
   static func activate(_ session: AVAudioSession) throws {
     do {
@@ -154,7 +173,8 @@ final class AudioService: NSObject {
 
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
-    try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .mixWithOthers])
+    try Self.setCategoryFallback(session, .playAndRecord, mode: .default,
+                                 preferred: [.allowBluetoothHFP, .mixWithOthers])
     try Self.activate(session)
     var used = "phone"
     if let glasses = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
@@ -275,7 +295,13 @@ final class AudioService: NSObject {
   func say(text: String, lang: String, rate: Float) async throws -> (duration: Double, route: String) {
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
-    try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+    // En arrière-plan, iOS refuse de baisser le son des autres apps (« !int ») :
+    // on parle alors par-dessus, sans les baisser.
+    if UIApplication.shared.applicationState == .active {
+      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+    } else {
+      try Self.setCategoryFallback(session, .playback, mode: .spokenAudio, preferred: [.duckOthers])
+    }
     try Self.activate(session)
     let route = Self.routeText()
 
