@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -151,7 +152,47 @@ def _save_state(state: dict, now: float) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
+_TITLE_KEYS = ("agentName", "customTitle", "aiTitle")  # du plus parlant au moins parlant
+_TITLE_RE = re.compile(rb'"(agentName|customTitle|aiTitle)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+MAX_LABEL_WORDS = 6
+
+
+def transcript_title(path: str | os.PathLike | None, tail_bytes: int = 4 << 20) -> str | None:
+    """Nom de la session tel que Claude Code l'affiche (lu dans son journal JSONL).
+
+    Claude Code réécrit régulièrement ces lignes : on lit d'abord la fin du fichier,
+    puis tout le fichier si rien n'y est.
+    """
+    if not path:
+        return None
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            for start in ((max(0, size - tail_bytes), 0) if size > tail_bytes else (0,)):
+                f.seek(start)
+                found: dict[str, bytes] = {}
+                for m in _TITLE_RE.finditer(f.read()):
+                    found[m.group(1).decode()] = m.group(2)  # la dernière occurrence gagne
+                for key in _TITLE_KEYS:
+                    if found.get(key):
+                        title = json.loads(b'"' + found[key] + b'"').strip()
+                        if title:
+                            return title
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _shorten(title: str) -> str:
+    words = title.split()
+    return " ".join(words[:MAX_LABEL_WORDS]) + ("…" if len(words) > MAX_LABEL_WORDS else "")
+
+
 def session_label(payload: dict) -> str:
+    """« Jarvis assistant vocal… » plutôt que le dossier (souvent le même pour toutes)."""
+    title = transcript_title(payload.get("transcript_path"))
+    if title:
+        return _shorten(title)
     cwd = str(payload.get("cwd") or "").rstrip("\\/")
     return Path(cwd).name or cwd or "inconnue"
 

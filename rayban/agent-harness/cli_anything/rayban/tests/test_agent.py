@@ -244,3 +244,25 @@ def test_background_audio_problem():
     assert device.status(StatusClient({"background_audio": True}))["problems"] == []
     probs = device.status(StatusClient({"background_audio": False}))["problems"]
     assert len(probs) == 1 and "arrière-plan" in probs[0]
+
+
+def test_label_uses_session_title(cfgdir, tmp_path):
+    t = tmp_path / "s.jsonl"
+    lines = [{"type": "ai-title", "aiTitle": "Titre auto"},
+             {"type": "user", "message": "x" * 100},
+             {"type": "custom-title", "customTitle": "Mon \"projet\" é"},
+             {"type": "agent-name", "agentName": "Jarvis assistant vocal et gestion intelligente des tâches"}]
+    t.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines), encoding="utf-8")
+    p = {"cwd": r"C:\Users\x\.local\bin", "transcript_path": str(t)}
+    assert notify.session_label(p) == "Jarvis assistant vocal et gestion intelligente…"
+    t.write_text(json.dumps(lines[2], ensure_ascii=False), encoding="utf-8")
+    assert notify.session_label(p) == 'Mon "projet" é'
+    t.write_text('{"type":"user"}', encoding="utf-8")
+    assert notify.session_label(p) == "bin"
+    assert notify.session_label({"cwd": "/x/bin", "transcript_path": str(tmp_path / "absent")}) == "bin"
+
+
+def test_title_found_before_tail(tmp_path):
+    t = tmp_path / "big.jsonl"
+    t.write_text(json.dumps({"agentName": "Vieux nom"}) + "\n" + "x" * 5000, encoding="utf-8")
+    assert notify.transcript_title(t, tail_bytes=1000) == "Vieux nom"
