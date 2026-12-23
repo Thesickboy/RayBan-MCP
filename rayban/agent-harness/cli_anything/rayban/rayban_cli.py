@@ -18,6 +18,7 @@ from cli_anything.rayban.core import brain as brain_core
 from cli_anything.rayban.core import camera as camera_core
 from cli_anything.rayban.core import config as config_core
 from cli_anything.rayban.core import device as device_core
+from cli_anything.rayban.core import notify as notify_core
 from cli_anything.rayban.core import talk as talk_core
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
 
@@ -147,12 +148,20 @@ def config_show(ctx):
 @click.option("--claude-model", default=None, help="haiku, sonnet, opus…")
 @click.option("--ollama-model", default=None, help="Modèle local (voir `ollama list`).")
 @click.option("--ollama-url", default=None, help="Adresse d'Ollama.")
+@click.option("--claude-access", type=click.Choice(config_core.ACCESS), default=None,
+              help="web : recherche web seule. pc : vue, fichiers, commandes confirmées, sessions.")
+@click.option("--claude-dirs", default=None,
+              help="Dossiers lisibles en mode pc, séparés par « ; ».")
+@click.option("--notify-min-seconds", default=None, type=int,
+              help="Annoncer la fin d'une session seulement après N secondes de travail.")
 @click.pass_context
-def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url):
+def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url,
+               claude_access, claude_dirs, notify_min_seconds):
     """Enregistre des valeurs dans le fichier de configuration."""
     updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
                "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
-               "ollama_url": ollama_url}
+               "ollama_url": ollama_url, "claude_access": claude_access, "claude_dirs": claude_dirs,
+               "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds)}
     updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         raise click.UsageError("Rien à enregistrer : passe au moins une option.")
@@ -288,6 +297,10 @@ def talk_printer(ctx):
             "info": f"({text})",
             "sleep": "(en veille : dis « Claude » ou « Ollama » pour reprendre)",
             "error": f"⚠ {text}",
+            "confirm": f"? {text} (oui / non)",
+            "confirmed": f"✓ confirmé : {text}",
+            "refused": f"✗ refusé{' : ' + text if text else ''}",
+            "message": f"✉ {text}",
         }.get(kind)
         if line:
             click.echo(line)
@@ -306,13 +319,15 @@ def talk_printer(ctx):
 @click.option("--max-seconds", default=30.0, show_default=True, help="Durée max d'une phrase.")
 @click.option("--idle-exit", default=0, help="Quitter après N écoutes vides (0 = jamais).")
 @click.option("--keyboard", is_flag=True, help="Taper au lieu de parler (sans lunettes).")
+@click.option("--access", type=click.Choice(config_core.ACCESS), default=None,
+              help="Ce que Claude peut faire : web, ou pc (vue, fichiers, commandes, sessions).")
 @click.pass_context
 def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max_seconds,
-         idle_exit, keyboard):
+         idle_exit, keyboard, access):
     """Discuter à voix haute avec Claude ou le modèle local, dans les lunettes."""
     cfg = get_cfg(ctx)
     for key, val in (("brain", brain), ("claude_model", claude_model),
-                     ("ollama_model", ollama_model), ("lang", lang)):
+                     ("ollama_model", ollama_model), ("lang", lang), ("claude_access", access)):
         if val:
             cfg[key] = val
     if cfg["brain"] not in brain_core.BRAINS:
@@ -322,11 +337,12 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
         io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
             make_client(ctx), cfg["lang"], max_seconds, silence)
         conv = talk_core.Conversation(io, brain_core.make_brains(cfg), cfg["brain"], always_name,
-                                      talk_printer(ctx), idle_exit)
-        try:
-            result = conv.run()
-        except KeyboardInterrupt:
-            result = {"turns": conv.turns, "brain": conv.current}
+                                      talk_printer(ctx), idle_exit, inbox=notify_core.take)
+        with notify_core.talk_session():
+            try:
+                result = conv.run()
+            except KeyboardInterrupt:
+                result = {"turns": conv.turns, "brain": conv.current}
         return {"event": "end", **result}
 
     if ctx.obj.get("json"):  # une ligne par événement, la dernière comprise
@@ -341,6 +357,58 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
 
 
 # ---------------------------------------------------------------------------
+# notify : alertes des sessions Claude Code dans les lunettes
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def notify():
+    """Alertes dans les lunettes quand une session Claude Code finit ou attend."""
+
+
+@notify.command("install")
+@click.pass_context
+def notify_install(ctx):
+    """Ajoute les hooks dans ~/.claude/settings.json (pour toutes les sessions)."""
+    run(ctx, notify_core.install,
+        lambda d: f"✓ hooks ajoutés dans {d['settings']} ({', '.join(d['events'])}).\n"
+                  "Les nouvelles sessions Claude Code les utiliseront.")
+
+
+@notify.command("uninstall")
+@click.pass_context
+def notify_uninstall(ctx):
+    """Retire nos hooks de ~/.claude/settings.json (les autres restent)."""
+    run(ctx, notify_core.uninstall, lambda d: f"✓ {d['removed']} hook(s) retiré(s) de {d['settings']}.")
+
+
+@notify.command("say")
+@click.argument("text", nargs=-1, required=True)
+@click.pass_context
+def notify_say(ctx, text):
+    """Envoie une alerte (dite tout de suite, ou par le mode conversation s'il tourne)."""
+    msg = " ".join(text)
+    run(ctx, lambda: {"text": msg, "via": notify_core.deliver(msg)},
+        lambda d: f"✓ alerte {'confiée au mode conversation' if d['via'] == 'inbox' else 'dite'}.")
+
+
+@notify.command("hook", hidden=True)
+def notify_hook():
+    """Appelé par Claude Code (JSON du hook sur l'entrée standard). Ne fait jamais échouer."""
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        cfg = config_core.resolve()
+        try:
+            min_s = float(cfg.get("notify_min_seconds") or notify_core.MIN_SECONDS)
+        except ValueError:
+            min_s = notify_core.MIN_SECONDS
+        if text := notify_core.from_hook(payload, min_s):
+            notify_core.deliver(text)
+    except Exception:  # noqa: BLE001 - un hook ne doit jamais gêner Claude Code
+        pass
+    sys.exit(0)
+
+
+# ---------------------------------------------------------------------------
 # REPL
 # ---------------------------------------------------------------------------
 
@@ -352,7 +420,8 @@ REPL_HELP = {
     "camera stream start|stop": "Flux vidéo",
     "audio listen [-s 5]": "Écouter + transcrire",
     "audio say <texte>": "Parler dans les lunettes",
-    "talk [--brain claude|ollama] [--keyboard]": "Discuter à voix haute",
+    "talk [--brain claude|ollama] [--access web|pc] [--keyboard]": "Discuter à voix haute",
+    "notify install | uninstall | say <texte>": "Alertes des sessions Claude Code",
     "help / quit": "Aide / quitter",
 }
 

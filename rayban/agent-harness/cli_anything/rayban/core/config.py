@@ -20,12 +20,25 @@ DEFAULTS = {
     "claude_model": "sonnet",
     "ollama_model": "",  # vide = premier modèle installé
     "ollama_url": "http://127.0.0.1:11434",
+    # web : recherche web seulement. pc : vue + fichiers + commandes (confirmées à la voix)
+    # + sessions Claude Code.
+    "claude_access": "web",
+    "claude_dirs": "",  # dossiers lisibles en mode pc, séparés par « ; » (vide = dossier perso)
+    "notify_min_seconds": "60",  # durée minimale d'un travail pour annoncer sa fin
 }
 KEYS = tuple(DEFAULTS)
+ACCESS = ("web", "pc")
 ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
        "captures_dir": "RAYBAN_CAPTURES_DIR", "lang": "RAYBAN_LANG",
        "brain": "RAYBAN_BRAIN", "claude_model": "RAYBAN_CLAUDE_MODEL",
-       "ollama_model": "RAYBAN_OLLAMA_MODEL", "ollama_url": "RAYBAN_OLLAMA_URL"}
+       "ollama_model": "RAYBAN_OLLAMA_MODEL", "ollama_url": "RAYBAN_OLLAMA_URL",
+       "claude_access": "RAYBAN_CLAUDE_ACCESS", "claude_dirs": "RAYBAN_CLAUDE_DIRS",
+       "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS"}
+
+
+def dirs(cfg: dict) -> list[str]:
+    return [d.strip() for d in str(cfg.get("claude_dirs") or "").split(";") if d.strip()] \
+        or [str(Path.home())]
 
 
 def config_path() -> Path:

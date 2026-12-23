@@ -35,6 +35,8 @@ les lunettes quand… »* : il utilise la caméra, le micro et les haut-parleurs
 | Écouter le micro des lunettes + transcription (faite sur l'iPhone) | `glasses_listen` | `audio listen` |
 | Faire parler les lunettes (synthèse vocale) | `glasses_say` | `audio say` |
 | **Discuter mains libres** avec Claude ou un modèle local Ollama, choisi à la voix | | `talk` |
+| …et laisser Claude voir, utiliser ton ordinateur (confirmation à voix haute) et parler à tes sessions Claude Code | | `talk --access pc` |
+| Entendre dans les lunettes qu'une session Claude Code a fini ou t'attend | | `notify install` |
 | Diagnostic avec la liste des problèmes à corriger | `glasses_status` | `status` |
 
 Les photos (JPEG) et enregistrements (WAV) sont aussi rangés sur ton ordinateur.
@@ -222,7 +224,8 @@ cli-anything-rayban config show              # réglages effectifs et leur origi
 ```
 
 Variables d'environnement : `RAYBAN_BRIDGE_URL`, `RAYBAN_BRIDGE_TOKEN`, `RAYBAN_CAPTURES_DIR`,
-`RAYBAN_LANG` (défaut `fr-FR`), `RAYBAN_CONFIG`.
+`RAYBAN_LANG` (défaut `fr-FR`), `RAYBAN_CLAUDE_ACCESS` (`web` ou `pc`), `RAYBAN_CLAUDE_DIRS`,
+`RAYBAN_NOTIFY_MIN_SECONDS`, `RAYBAN_CONFIG`.
 
 ### Mode conversation (mains libres)
 
@@ -252,6 +255,52 @@ Parle après le bip : la phrase se termine quand tu te tais, et la réponse est 
   chargé 30 minutes.
 - Chaque cerveau a **son propre historique** : ce que tu dis au modèle local n'est jamais transmis à Claude.
 - Il faut une app RayBan Bridge à jour : une ancienne enregistre pendant toute la durée `--max-seconds`.
+- **Laisse RayBan Bridge ouverte à l'écran.** Si l'iPhone se verrouille ou si tu changes d'app,
+  iOS coupe le micro et le pont répond `internal: Session activation failed` : rouvre l'app.
+
+#### Laisser Claude voir et utiliser ton ordinateur (`--access pc`)
+
+Par défaut, le Claude à qui tu parles ne peut que chercher sur le web. Avec l'accès au PC, il peut
+aussi regarder par tes lunettes, lire tes fichiers, lancer des commandes et parler à tes autres
+sessions Claude Code :
+
+```bash
+cli-anything-rayban config set --claude-access pc --claude-dirs "C:\Users\moi;D:\projets"
+cli-anything-rayban talk                    # ou une seule fois : talk --access pc
+```
+
+| Tu dis | Ce qui se passe |
+|---|---|
+| « Claude, qu'est-ce que je regarde ? » / « lis ce panneau » | Il prend une photo avec les lunettes (seulement si tu le demandes) |
+| « Claude, qu'y a-t-il dans mon fichier de notes ? » | Il lit les fichiers de `--claude-dirs` (par défaut : ton dossier perso) |
+| « Claude, crée un fichier… / lance… » | Il annonce ce qu'il va faire, **« Tu confirmes ? »**, et n'agit qu'après un **oui** à voix haute |
+| « Claude, quelles sessions Claude Code sont ouvertes ? » | Il liste les sessions ouvertes sur l'ordinateur |
+| « Claude, demande à la session Jarvis où elle en est » | Il envoie le message (après ton oui) ; la réponse de la session est lue dans les lunettes dès qu'elle arrive |
+
+Fonctionnement : un seul processus `claude -p` reste ouvert pendant la conversation (stream-json),
+nommé **`Lunettes`** pour que les autres sessions puissent lui répondre. Lire des fichiers, chercher
+sur le web, prendre une photo et lister les sessions sont permis ; chaque commande, modification de
+fichier et message à une session passe par une confirmation vocale (`--permission-prompt-tool
+stdio`). Tes réglages Claude Code, hooks, `CLAUDE.md` de projet et autres serveurs MCP ne sont pas
+chargés (`--setting-sources ""`, `--strict-mcp-config`).
+
+> ⚠️ N'importe qui près de toi peut parler à tes lunettes. En mode PC, les fichiers de `--claude-dirs`
+> peuvent être lus et dits à voix haute sans confirmation, et un « oui » dit par quelqu'un d'autre
+> compterait. Garde peu de dossiers, et reste sur l'accès web quand tu n'es pas seul.
+
+### Alertes de tes sessions Claude Code
+
+```bash
+cli-anything-rayban notify install      # ajoute des hooks dans ~/.claude/settings.json (les autres restent)
+cli-anything-rayban notify say "test"   # pour essayer
+cli-anything-rayban notify uninstall
+```
+
+Tes lunettes disent alors **« La session X a fini. »** quand une session termine un travail d'au
+moins 60 secondes (`config set --notify-min-seconds N`), et **« La session X attend ta réponse. »**
+quand elle a besoin d'une autorisation ou d'une réponse. X est le nom du dossier de la session.
+Pendant le mode conversation, l'alerte est lue entre deux phrases au lieu de te couper la parole.
+Les hooks ne bloquent jamais Claude Code : si les lunettes sont injoignables, l'alerte est perdue.
 
 ## Essayer sans lunettes (faux pont)
 
@@ -274,6 +323,8 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
   pour le changer). Le trafic est en HTTP simple : uniquement sur un réseau de confiance, n'expose
   jamais le port 8790 sur Internet.
 - Le serveur MCP interdit au modèle de prendre une photo ou d'écouter sans que tu le demandes.
+- Mode conversation avec `--access pc` : lis l'avertissement de
+  [Laisser Claude voir et utiliser ton ordinateur](#laisser-claude-voir-et-utiliser-ton-ordinateur---access-pc).
 - Respecte les personnes autour de toi et la loi sur les enregistrements.
 
 ## Dépannage
@@ -301,7 +352,7 @@ un ticket avec le modèle *Hardware test report*.
 
 | Lunettes | Téléphone | Compte Apple | Ordinateur | Marche | Pas encore testé |
 |---|---|---|---|---|---|
-| Ray-Ban Meta | iPhone | Gratuit | Windows 10 (câble vers la box) | état, `say`, `listen`, photo par Bluetooth | flux vidéo, mode conversation sur matériel, caméra WiFi |
+| Ray-Ban Meta | iPhone | Gratuit | Windows 10 (câble vers la box) | état, `say`, `listen`, photo par Bluetooth, `talk` avec Claude | flux vidéo, caméra WiFi, `talk --access pc` à la voix (testé avec `--keyboard`) |
 
 Ajoute ta configuration avec un retour de test : elle sera listée ici.
 

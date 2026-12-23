@@ -29,7 +29,9 @@ Toolkit) qui expose une petite API HTTP sur le WiFi local.
 | `camera stream stop` | Arrête le flux (économise la batterie) |
 | `audio listen [-s 5] [--lang fr-FR] [--source auto\|glasses\|bluetooth] [--no-transcribe] [--no-save]` | Écoute + transcription (faite sur l'iPhone) |
 | `audio say <texte> [--lang fr-FR] [--rate 0.5]` | Parle dans les haut-parleurs des lunettes |
-| `talk [--brain claude\|ollama] [--always-name] [--keyboard]` | Conversation vocale avec Claude ou Ollama ; boucle jusqu'à « stop », avec `--json` une ligne JSON par événement. À lancer par l'utilisateur, pas par un agent |
+| `talk [--brain claude\|ollama] [--access web\|pc] [--always-name] [--keyboard]` | Conversation vocale avec Claude ou Ollama ; boucle jusqu'à « stop », avec `--json` une ligne JSON par événement. `--access pc` : vue, fichiers, commandes confirmées à la voix, sessions Claude Code. À lancer par l'utilisateur, pas par un agent |
+| `notify say TEXTE` | Alerte dite dans les lunettes (ou lue par le mode conversation s'il tourne) |
+| `notify install` / `notify uninstall` | Ajoute / retire les hooks Claude Code qui annoncent « la session X a fini / attend ta réponse ». À lancer par l'utilisateur |
 
 Sans sous-commande : mode interactif (REPL).
 

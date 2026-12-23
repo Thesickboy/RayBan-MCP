@@ -55,6 +55,8 @@ and it uses the camera, microphone and speakers of your glasses.
 | Record the glasses microphone + speech-to-text (on the iPhone) | `glasses_listen` | `audio listen` |
 | Speak text through the glasses speakers (text-to-speech) | `glasses_say` | `audio say` |
 | **Talk hands-free** with Claude or a local Ollama model, chosen by voice | | `talk` |
+| …and let Claude see, use your computer (spoken confirmation) and talk to your Claude Code sessions | | `talk --access pc` |
+| Hear in your glasses when a Claude Code session finishes or needs you | | `notify install` |
 | Health check with a list of problems to fix | `glasses_status` | `status` |
 
 Photos (JPEG) and recordings (WAV) are also saved on your computer.
@@ -279,6 +281,50 @@ Speak after the beep; the sentence ends when you stop talking, and the answer is
   load can take a minute or more from a hard drive; it then stays loaded for 30 minutes.
 - Each brain has **its own history**: what you tell the local model is never passed on to Claude.
 - Requires an up-to-date RayBan Bridge app; an older one records for the full `--max-seconds`.
+- **Keep RayBan Bridge open on screen.** If the iPhone locks or you switch apps, iOS cuts the
+  microphone and the bridge answers `internal: Session activation failed`: reopen the app.
+
+#### Let Claude see and use your computer (`--access pc`)
+
+By default the Claude you talk to can only search the web. With PC access it can also look through
+your glasses, read your files, run commands, and talk to your other Claude Code sessions:
+
+```bash
+cli-anything-rayban config set --claude-access pc --claude-dirs "C:\Users\me;D:\projects"
+cli-anything-rayban talk                    # or once: talk --access pc
+```
+
+| You say | What happens |
+|---|---|
+| "Claude, what am I looking at?" / "read this sign" | Takes a photo through the glasses (only when you ask) |
+| "Claude, what's in my notes file?" | Reads files in `--claude-dirs` (default: your home folder) |
+| "Claude, create a file … / run …" | Says what it is about to do, **"Tu confirmes ?"**, and only acts on a spoken **yes** |
+| "Claude, which Claude Code sessions are open?" | Lists the sessions running on the computer |
+| "Claude, ask the Jarvis session where it's at" | Sends the message (after your yes); the session's answer is read in your glasses when it arrives |
+
+How it works: a single `claude -p` process stays open during the conversation (stream-json), named
+**`Lunettes`** so other sessions can message it back. Reading files, web search, the photo tool and
+the session list are allowed; every command, file change and message to a session goes through a
+spoken confirmation (`--permission-prompt-tool stdio`). Your Claude Code settings, hooks, project
+`CLAUDE.md` and other MCP servers are not loaded (`--setting-sources ""`, `--strict-mcp-config`).
+
+> ⚠️ Anyone near you can talk to your glasses. In PC mode, files in `--claude-dirs` can be read and
+> spoken out loud without confirmation, and a spoken "yes" from someone else would count. Keep the
+> folder list small, and use the default web access when you are not alone.
+
+### Alerts from your Claude Code sessions
+
+```bash
+cli-anything-rayban notify install      # adds hooks to ~/.claude/settings.json (other hooks are kept)
+cli-anything-rayban notify say "test"   # try it
+cli-anything-rayban notify uninstall
+```
+
+Your glasses then say **"La session X a fini."** when a session finishes a task that took at least
+60 seconds (`config set --notify-min-seconds N`), and **"La session X attend ta réponse."** when one
+needs a permission or an answer. X is the session's folder name. During conversation mode the alert
+is read between two sentences instead of talking over you. Hooks never block Claude Code: if the
+glasses cannot be reached, the alert is dropped.
 
 ### CLI
 
@@ -312,6 +358,9 @@ Precedence: command-line options › environment variables › config file › d
 | Claude model | `--claude-model` | `RAYBAN_CLAUDE_MODEL` | `sonnet` |
 | Ollama model | `--ollama-model` | `RAYBAN_OLLAMA_MODEL` | first local model installed |
 | Ollama address | `--ollama-url` | `RAYBAN_OLLAMA_URL` | `http://127.0.0.1:11434` |
+| What Claude can do in `talk` | `--claude-access` (`web` / `pc`) | `RAYBAN_CLAUDE_ACCESS` | `web` |
+| Folders readable in `pc` mode (`;`-separated) | `--claude-dirs` | `RAYBAN_CLAUDE_DIRS` | your home folder |
+| Minimum work time before "session finished" | `--notify-min-seconds` | `RAYBAN_NOTIFY_MIN_SECONDS` | `60` |
 | Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
 
 `cli-anything-rayban config show` prints the effective values and where each comes from (token
@@ -344,6 +393,8 @@ take real time.
   « Nouveau jeton » to change it). Traffic is plain HTTP: only use it on a network you trust and
   never expose port 8790 to the internet.
 - The MCP server tells the model not to take photos or record unless you ask.
+- Conversation mode with `--access pc`: see the warning in
+  [Let Claude see and use your computer](#let-claude-see-and-use-your-computer---access-pc).
 - Respect the people around you and your local laws on recording.
 
 ## Troubleshooting
@@ -396,8 +447,9 @@ implementation of the server side.
 - [x] Conversation mode with Claude or a local model, chosen by voice
 - [ ] Voice memos and reminders ("note that…")
 - [ ] Live translation
-- [ ] Ask about what you see ("what is this?": photo + voice question)
-- [ ] Spoken notifications from the computer (task finished, message received)
+- [x] Ask about what you see ("what is this?": photo + voice question), with `--access pc`
+- [x] Spoken alerts from Claude Code sessions (task finished, waiting for you)
+- [x] Voice control of the computer and of Claude Code sessions, with spoken confirmation
 - [ ] Glasses button and "Hey Meta, start…" (experimental DAT Inputs / Voice Invocations)
 - [ ] QR code and barcode reading
 - [ ] Short video clips
@@ -414,7 +466,7 @@ issue with the *Hardware test report* template.
 
 | Glasses | Phone | Apple account | Computer | Works | Not tested yet |
 |---|---|---|---|---|---|
-| Ray-Ban Meta | iPhone | Free | Windows 10 (wired to the router) | status, `say`, `listen`, photo over Bluetooth | video stream, conversation mode on hardware, Wi-Fi camera |
+| Ray-Ban Meta | iPhone | Free | Windows 10 (wired to the router) | status, `say`, `listen`, photo over Bluetooth, `talk` with Claude | video stream, Wi-Fi camera, `talk --access pc` by voice (tested with `--keyboard`) |
 
 Add your setup through a test report and it will be listed here. Code comments and messages are in French for now; English
 contributions are fine.

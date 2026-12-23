@@ -166,8 +166,13 @@ class OllamaBrain(Brain):
 
 
 def make_brains(cfg: dict) -> dict[str, Brain]:
-    brains = (ClaudeBrain(cfg["lang"], cfg["claude_model"]),
-              OllamaBrain(cfg["lang"], cfg["ollama_model"], cfg["ollama_url"]))
+    if cfg.get("claude_access") == "pc":
+        from cli_anything.rayban.core.agent import ClaudeAgentBrain
+        from cli_anything.rayban.core.config import dirs
+        claude: Brain = ClaudeAgentBrain(cfg["lang"], cfg["claude_model"], dirs(cfg))
+    else:
+        claude = ClaudeBrain(cfg["lang"], cfg["claude_model"])
+    brains = (claude, OllamaBrain(cfg["lang"], cfg["ollama_model"], cfg["ollama_url"]))
     return {b.name: b for b in brains}
 
 

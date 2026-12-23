@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 
 from cli_anything.rayban.core import audio, intent
+from cli_anything.rayban.core.agent import is_yes
 from cli_anything.rayban.core.brain import Brain, BrainError
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
 
@@ -81,21 +82,79 @@ class KeyboardIO:
 
 
 class Conversation:
-    """`emit(kind, **data)` reçoit chaque événement (affichage ou JSON)."""
+    """`emit(kind, **data)` reçoit chaque événement (affichage ou JSON).
+
+    `inbox()` renvoie les alertes à lire entre deux phrases (sessions Claude Code
+    qui ont fini, messages…). Un cerveau qui a `confirm` reçoit `self.confirm` pour
+    faire valider ses actions à voix haute, et `poll()` pour ses messages spontanés.
+    """
 
     def __init__(self, io, brains: dict[str, Brain], start: str = intent.CLAUDE,
                  always_name: bool = False, emit: Callable[..., None] | None = None,
-                 idle_exit: int = 0, patience_s: float = 6):
+                 idle_exit: int = 0, patience_s: float = 6,
+                 inbox: Callable[[], list[str]] | None = None):
         self.io, self.brains, self.current = io, brains, start
         self.always_name, self.idle_exit, self.patience_s = always_name, idle_exit, patience_s
         self.emit = emit or (lambda kind, **data: None)
+        self.inbox = inbox
         self.awake = not always_name
         self.last_answer = ""
         self.turns = 0
+        self.lock = threading.RLock()  # un seul à la fois sur le micro / haut-parleur
+        for brain in brains.values():
+            if hasattr(brain, "confirm"):
+                brain.confirm = self.confirm
+
+    def _speak(self, text: str) -> None:
+        with self.lock:
+            self.io.say(text)
 
     def say(self, text: str, kind: str = "info") -> None:
         self.emit(kind, text=text, brain=self.current)
-        self.io.say(text)
+        self._speak(text)
+
+    def confirm(self, phrase: str) -> bool:
+        """Demande « oui / non » à voix haute. Dans le doute : non."""
+        with self.lock:
+            self.emit("confirm", text=phrase, brain=self.current)
+            self.io.say(f"{phrase} Tu confirmes ?")
+            for _ in range(2):
+                heard = self.io.listen()
+                verdict = is_yes(heard)
+                if verdict is not None:
+                    self.emit("confirmed" if verdict else "refused", text=heard, brain=self.current)
+                    self.io.say("C'est parti." if verdict else "D'accord, je ne le fais pas.")
+                    return verdict
+                if heard:
+                    self.io.say("Réponds oui ou non.")
+            self.emit("refused", text="", brain=self.current)
+            self.io.say("Sans réponse claire, je ne le fais pas.")
+            return False
+
+    def deliver(self) -> None:
+        """Lit ce qui est arrivé entre deux phrases : messages des sessions, alertes."""
+        texts: list[str] = []
+        for brain in self.brains.values():
+            poll = getattr(brain, "poll", None)
+            if poll:
+                try:
+                    texts += poll()
+                except Exception:  # noqa: BLE001 - une alerte ratée ne coupe pas la conversation
+                    pass
+        if self.inbox:
+            try:
+                texts += self.inbox()
+            except Exception:  # noqa: BLE001
+                pass
+        for text in texts:
+            self.emit("message", text=text, brain=self.current)
+            self._speak(text)
+
+    def close(self) -> None:
+        for brain in self.brains.values():
+            close = getattr(brain, "close", None)
+            if close:
+                close()
 
     def warm(self) -> None:
         threading.Thread(target=self.brains[self.current].warm, daemon=True).start()
@@ -121,13 +180,13 @@ class Conversation:
             worker.join()
         if err := box.get("error"):
             self.emit("error", text=str(err), brain=self.current)
-            self.io.say(err.spoken)
+            self._speak(err.spoken)
             return
         self.turns += 1
         self.last_answer = box["answer"]
         self.emit("answer", text=self.last_answer, brain=self.current,
                   seconds=round(time.monotonic() - started, 1))
-        self.io.say(self.last_answer)
+        self._speak(self.last_answer)
 
     def handle(self, text: str) -> bool:
         """Traite une phrase. Renvoie False quand la conversation est finie."""
@@ -163,12 +222,20 @@ class Conversation:
 
     def run(self) -> dict:
         """Boucle jusqu'à « stop », Ctrl+C, ou `idle_exit` écoutes vides de suite."""
+        try:
+            return self._loop()
+        finally:
+            self.close()
+
+    def _loop(self) -> dict:
         idle = failures = 0
         self.emit("ready", brain=self.current, awake=self.awake)
         self.warm()
         while True:
             try:
-                text = self.io.listen()
+                self.deliver()
+                with self.lock:
+                    text = self.io.listen()
                 if text:
                     idle = 0
                     if not self.handle(text):
