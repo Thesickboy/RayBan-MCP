@@ -81,11 +81,11 @@ def test_create_session_launches(tree, tmp_path, monkeypatch):
         sessions.create_session(str(tmp_path.parent), "x", [tree / "Documents"])
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="lanceur PowerShell propre à Windows")
 def test_quotes_are_safe():
     cmd = sessions.launch_command(Path("C:/x"), "l'idée « test » ; & | %PATH%", "Nom", "claude")
-    if sys.platform == "win32":
-        script = base64.b64decode(cmd[-1]).decode("utf-16-le")
-        assert "'l''idée « test » ; & | %PATH%'" in script
+    script = base64.b64decode(cmd[-1]).decode("utf-16-le")
+    assert "'l''idée « test » ; & | %PATH%'" in script
 
 
 def test_voice_confirmation_phrase():
