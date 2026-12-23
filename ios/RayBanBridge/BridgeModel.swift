@@ -15,6 +15,7 @@ final class BridgeModel {
   var token: String
   var serverState = "arrêté"
   var address: String = "—"
+  var tailscaleAddress: String?
   var logLines: [String] = []
   var requestCount = 0
 
@@ -79,6 +80,7 @@ final class BridgeModel {
 
   func refreshAddress() {
     address = currentWiFiAddress().map { "http://\($0):\(Self.port)" } ?? "pas de WiFi"
+    tailscaleAddress = currentTailscaleAddress().map { "http://\($0):\(Self.port)" }
   }
 
   // MARK: - Routage

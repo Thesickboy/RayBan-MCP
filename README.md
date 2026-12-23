@@ -369,6 +369,25 @@ Precedence: command-line options › environment variables › config file › d
 `cli-anything-rayban config show` prints the effective values and where each comes from (token
 masked). `config test` checks the connection.
 
+### Use it away from home (Tailscale)
+
+The bridge is plain HTTP on the iPhone, so the computer can reach it from anywhere through a
+[Tailscale](https://tailscale.com) network (free for personal use):
+
+1. Install Tailscale on the computer and on the iPhone, sign in with the same account, and keep the
+   VPN on on the iPhone.
+2. RayBan Bridge shows a **Tailscale** line (`http://100.x.y.z:8790`) under the local URL.
+3. Give the computer both addresses, separated by `;`. The first one that answers is used, so it
+   works at home and away without changing anything:
+
+```bash
+cli-anything-rayban config set --url "http://192.168.1.20:8790;http://100.101.102.103:8790"
+```
+
+Away from home, every sentence travels over the phone's mobile data: expect a little more latency.
+Traffic inside Tailscale is encrypted. 🧪 Not yet confirmed on real hardware: if the Tailscale
+address does not answer while the local one does, please open an issue.
+
 ## Try it without glasses (mock bridge)
 
 A complete fake bridge is included. It implements the whole protocol, generates images and returns

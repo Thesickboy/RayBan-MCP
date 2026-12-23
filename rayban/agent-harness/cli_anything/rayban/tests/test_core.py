@@ -89,7 +89,18 @@ def test_missing_url_is_explicit():
 def test_unreachable_is_explicit():
     with pytest.raises(BridgeError) as e:
         BridgeClient("http://127.0.0.1:1", timeout=2).ping()
-    assert e.value.code == "unreachable" and "WiFi" in e.value.message
+    assert e.value.code == "unreachable" and "Tailscale" in e.value.message
+
+
+def test_several_addresses_pick_the_one_that_answers(bridge):
+    client, _, _ = bridge
+    url = client.base[:-3]  # sans « /v1 »
+    multi = BridgeClient(f"http://127.0.0.1:1; {url}", "s3cret", timeout=5)
+    assert multi.ping()["app"] == "rayban-bridge"
+    assert multi.base == url + "/v1"
+    with pytest.raises(BridgeError) as e:
+        BridgeClient("127.0.0.1:1;127.0.0.1:2", timeout=2).ping()
+    assert e.value.code == "unreachable" and "127.0.0.1:2" in e.value.message
 
 
 def test_bad_token_rejected(bridge):

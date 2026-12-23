@@ -10,12 +10,20 @@ struct ContentView: View {
         Section("Adresse à donner au PC") {
           LabeledContent("URL", value: model.address)
             .textSelection(.enabled)
+          LabeledContent("Tailscale", value: model.tailscaleAddress ?? "VPN Tailscale coupé")
+            .textSelection(.enabled)
           LabeledContent("Jeton", value: model.token)
             .font(.system(.body, design: .monospaced))
             .textSelection(.enabled)
           Button("Copier la commande de configuration") {
             UIPasteboard.general.string =
               "cli-anything-rayban config set --url \(model.address) --token \(model.token)"
+          }
+          if let tailscale = model.tailscaleAddress {
+            Button("Copier la commande (Tailscale, hors de la maison)") {
+              UIPasteboard.general.string =
+                "cli-anything-rayban config set --url \(tailscale) --token \(model.token)"
+            }
           }
           Button("Nouveau jeton", role: .destructive) { model.regenerateToken() }
           LabeledContent("Serveur", value: model.serverState)

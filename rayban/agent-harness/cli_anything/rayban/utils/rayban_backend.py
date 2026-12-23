@@ -15,11 +15,12 @@ import requests
 
 PROTOCOL_VERSION = 1
 DEFAULT_PORT = 8790
+PICK_TIMEOUT = 2.5  # par adresse, quand plusieurs sont configurées
 
 UNREACHABLE_HINT = (
     "Pont RayBan Bridge injoignable. Vérifie que : 1) l'app RayBan Bridge est "
-    "ouverte au premier plan sur l'iPhone ; 2) le PC et l'iPhone sont sur le même "
-    "WiFi ; 3) l'adresse est la bonne (`cli-anything-rayban config set --url "
+    "ouverte sur l'iPhone ; 2) le PC et l'iPhone sont sur le même réseau, ou "
+    "reliés par Tailscale (VPN activé sur les deux) ; 3) l'adresse est la bonne (`cli-anything-rayban config set --url "
     "http://<ip-iphone>:8790 --token <jeton>`)."
 )
 
@@ -54,15 +55,39 @@ class BridgeClient:
                 "--url http://<ip-iphone>:8790 --token <jeton>` (adresse et jeton "
                 "affichés dans l'app iPhone), ou définis RAYBAN_BRIDGE_URL.",
             )
+        # Plusieurs adresses possibles, séparées par « ; » : la première qui répond est
+        # gardée (ex. la box à la maison, puis Tailscale dehors).
+        self.bases = [self._normalize(u) + "/v1" for u in url.replace(",", ";").split(";") if u.strip()]
+        self._base: str | None = self.bases[0] if len(self.bases) == 1 else None
+        self.token = token or ""
+        self.timeout = timeout
+        self._session = requests.Session()
+
+    @staticmethod
+    def _normalize(url: str) -> str:
         url = url.strip().rstrip("/")
         if not url.startswith(("http://", "https://")):
             url = "http://" + url
         if url.count(":") == 1:  # pas de port précisé
             url = f"{url}:{DEFAULT_PORT}"
-        self.base = url + "/v1"
-        self.token = token or ""
-        self.timeout = timeout
-        self._session = requests.Session()
+        return url
+
+    @property
+    def base(self) -> str:
+        """Adresse retenue (la choisit au premier appel s'il y en a plusieurs)."""
+        if self._base is None:
+            for candidate in self.bases:
+                try:
+                    r = self._session.get(candidate + "/ping", timeout=PICK_TIMEOUT)
+                    if r.ok and r.json().get("app") == "rayban-bridge":
+                        self._base = candidate
+                        break
+                except (requests.exceptions.RequestException, ValueError):
+                    continue
+            else:
+                raise BridgeError("unreachable", UNREACHABLE_HINT
+                                  + f" Adresses essayées : {', '.join(b[:-3] for b in self.bases)}.")
+        return self._base
 
     # -- bas niveau -------------------------------------------------------
     def _headers(self) -> dict[str, str]:
@@ -72,7 +97,7 @@ class BridgeClient:
         return h
 
     def _request(self, method: str, path: str, json_body: dict | None = None,
-                 timeout: float | None = None) -> requests.Response:
+                 timeout: float | None = None, _retry: bool = False) -> requests.Response:
         try:
             resp = self._session.request(
                 method, self.base + path, json=json_body, headers=self._headers(),
@@ -81,6 +106,9 @@ class BridgeClient:
         except requests.exceptions.Timeout as e:
             raise BridgeError("timeout", f"Le pont n'a pas répondu à temps ({path}).") from e
         except requests.exceptions.ConnectionError as e:
+            if len(self.bases) > 1 and not _retry:  # changement de réseau : rechoisir
+                self._base = None
+                return self._request(method, path, json_body, timeout, _retry=True)
             raise BridgeError("unreachable", UNREACHABLE_HINT) from e
         if resp.status_code >= 400:
             code, message = "http_error", resp.text[:300] or resp.reason

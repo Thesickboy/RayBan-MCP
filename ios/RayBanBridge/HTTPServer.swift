@@ -141,18 +141,28 @@ final class HTTPServer: @unchecked Sendable {
 
 /// Adresse IPv4 WiFi (en0) de l'iPhone.
 func currentWiFiAddress() -> String? {
-  var address: String?
+  ipv4Addresses().first { $0.name == "en0" }?.address
+}
+
+/// Adresse Tailscale (VPN, plage 100.64.0.0/10) : pour joindre l'iPhone hors de la maison.
+func currentTailscaleAddress() -> String? {
+  ipv4Addresses().first { iface in
+    let parts = iface.address.split(separator: ".").compactMap { Int($0) }
+    return iface.name.hasPrefix("utun") && parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+  }?.address
+}
+
+private func ipv4Addresses() -> [(name: String, address: String)] {
+  var out: [(name: String, address: String)] = []
   var ifaddr: UnsafeMutablePointer<ifaddrs>?
-  guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+  guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return out }
   defer { freeifaddrs(ifaddr) }
   for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
     let iface = ptr.pointee
-    guard iface.ifa_addr.pointee.sa_family == UInt8(AF_INET),
-          String(cString: iface.ifa_name) == "en0" else { continue }
+    guard let addr = iface.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
     var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-    getnameinfo(iface.ifa_addr, socklen_t(iface.ifa_addr.pointee.sa_len), &host,
-                socklen_t(host.count), nil, 0, NI_NUMERICHOST)
-    address = String(cString: host)
+    getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+    out.append((String(cString: iface.ifa_name), String(cString: host)))
   }
-  return address
+  return out
 }

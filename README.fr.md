@@ -305,6 +305,25 @@ quand elle a besoin d'une autorisation ou d'une réponse. X est le nom du dossie
 Pendant le mode conversation, l'alerte est lue entre deux phrases au lieu de te couper la parole.
 Les hooks ne bloquent jamais Claude Code : si les lunettes sont injoignables, l'alerte est perdue.
 
+### Hors de la maison (Tailscale)
+
+Le pont est un simple serveur HTTP sur l'iPhone : l'ordinateur peut donc le joindre de partout via
+un réseau [Tailscale](https://tailscale.com) (gratuit pour un usage perso) :
+
+1. Installe Tailscale sur l'ordinateur et sur l'iPhone, connecte-les au même compte, et laisse le
+   VPN activé sur l'iPhone.
+2. RayBan Bridge affiche une ligne **Tailscale** (`http://100.x.y.z:8790`) sous l'URL locale.
+3. Donne les deux adresses à l'ordinateur, séparées par `;`. La première qui répond est utilisée :
+   ça marche à la maison comme dehors, sans rien changer :
+
+```bash
+cli-anything-rayban config set --url "http://192.168.1.20:8790;http://100.101.102.103:8790"
+```
+
+Dehors, chaque phrase passe par les données mobiles du téléphone : un peu plus de délai. Le trafic
+dans Tailscale est chiffré. 🧪 Pas encore confirmé sur matériel : si l'adresse Tailscale ne répond
+pas alors que l'adresse locale répond, ouvre un ticket.
+
 ## Essayer sans lunettes (faux pont)
 
 ```bash
