@@ -380,3 +380,34 @@ def test_speaker_enroll_and_score(tmp_path, monkeypatch):
     assert speaker.is_user(b"a")[0] is True
     assert speaker.is_user(b"tv")[0] is False
     assert speaker.forget() is True and speaker.is_user(b"tv")[0] is True
+
+
+def test_thinking_tones_while_brain_works():
+    import time as _t
+    from cli_anything.rayban.core import talk as talk_core
+
+    class IO:
+        def __init__(self):
+            self.tones, self.said = [], []
+
+        def beep(self, kind="wake"):
+            self.tones.append(kind)
+
+        def say(self, text):
+            self.said.append(text)
+
+    class Slow:
+        wait_phrase = "Je cherche."
+
+        def ask(self, q):
+            _t.sleep(0.5)
+            return "Réponse."
+
+    io = IO()
+    conv = talk_core.Conversation(io, {"claude": Slow()}, "claude", patience_s=0.1)
+    conv.pulse_s = 0.15
+    conv.ask("question")
+    assert io.tones[0] == "thinking" and "pulse" in io.tones
+    assert io.said[-1] == "Réponse."
+    for kind in talk_core.TONES:
+        assert talk_core.cue_wav(kind)[:4] == b"RIFF"

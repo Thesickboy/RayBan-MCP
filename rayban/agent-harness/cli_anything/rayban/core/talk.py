@@ -71,18 +71,26 @@ def find_wake(text: str) -> tuple[str, str] | None:
     return None
 
 
-def cue_wav() -> bytes:
-    """Deux notes montantes, 0,25 s : on reconnaît le réveil."""
+TONES = {
+    "wake": (((660, 0.11), (990, 0.14)), 0.35),     # deux notes montantes : je t'écoute
+    "thinking": (((990, 0.09), (740, 0.13)), 0.25),  # deux notes descendantes : compris, je réfléchis
+    "pulse": (((520, 0.09), (0, 0.06), (520, 0.09)), 0.12),  # petit battement doux : je réfléchis encore
+}
+
+
+def cue_wav(kind: str = "wake") -> bytes:
+    """Petits sons des lunettes (voir TONES)."""
     import io
     import math
     import struct
     import wave
+    notes, volume = TONES[kind]
     rate, out = 16000, []
-    for freq, dur in ((660, 0.11), (990, 0.14)):
+    for freq, dur in notes:
         n = int(rate * dur)
         for i in range(n):
             fade = math.sin(math.pi * i / n)
-            out.append(int(0.35 * fade * math.sin(2 * math.pi * freq * i / rate) * 32767))
+            out.append(int(volume * fade * math.sin(2 * math.pi * freq * i / rate) * 32767) if freq else 0)
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
@@ -200,10 +208,11 @@ class GlassesIO:
         more = self._text(follow).strip()
         return f"{name}, {rest} {more}".strip(" ,") if (rest or more) else name
 
-    def beep(self) -> None:
-        """Bip « je t'écoute » (n'arrête pas le micro de l'iPhone)."""
+    def beep(self, kind: str = "wake") -> None:
+        """Petit son dans les lunettes (n'arrête pas le micro)."""
         try:
-            self.client.post_json("/play", {"audio_b64": base64.b64encode(cue_wav()).decode()}, timeout=10)
+            self.client.post_json("/play", {"audio_b64": base64.b64encode(cue_wav(kind)).decode()},
+                                  timeout=10)
         except BridgeError:
             pass
 
@@ -269,6 +278,7 @@ class Conversation:
                  inbox: Callable[[], list[str]] | None = None):
         self.io, self.brains, self.current = io, brains, start
         self.always_name, self.idle_exit, self.patience_s = always_name, idle_exit, patience_s
+        self.pulse_s = 4.0
         self.emit = emit or (lambda kind, **data: None)
         self.inbox = inbox
         self.awake = not always_name
@@ -350,10 +360,16 @@ class Conversation:
         started = time.monotonic()
         worker = threading.Thread(target=work, daemon=True)
         worker.start()
+        tone = getattr(self.io, "beep", None)
+        if tone:  # « compris, je réfléchis », puis un battement doux tant que ça dure
+            tone("thinking")
         worker.join(self.patience_s)
         if worker.is_alive():
             self.say(brain.wait_phrase)
-            worker.join()
+            while worker.is_alive():
+                worker.join(self.pulse_s)
+                if worker.is_alive() and tone:
+                    tone("pulse")
         if err := box.get("error"):
             self.emit("error", text=str(err), brain=self.current)
             self._speak(err.spoken)
