@@ -70,9 +70,17 @@ struct ContentView: View {
               if on { model.audio.startWake() } else { model.audio.wake.stop(); model.audio.startBackgroundAudio() }
               wakeTick += 1
             }))
-          LabeledContent("État", value: wakeTick >= 0 && model.audio.wake.running ? "micro ouvert" : "arrêtée")
-          Text("Le micro reste ouvert sans couper la musique ; le mot « Claude » est reconnu sur "
-            + "l'iPhone, seulement quand le PC attend. Un bip confirme qu'il t'a entendu.")
+          Picker("Micro", selection: Binding(
+            get: { wakeTick >= 0 ? model.audio.wakeMic : "glasses" },
+            set: { mic in model.audio.setWakeMic(mic); wakeTick += 1 })) {
+            Text("Lunettes (comme Meta)").tag("glasses")
+            Text("iPhone (musique HD)").tag("phone")
+          }
+          LabeledContent("État", value: wakeTick >= 0 && model.audio.wake.running
+                         ? "micro \(model.audio.wakeInput == "glasses" ? "des lunettes" : "de l'iPhone") ouvert" : "arrêtée")
+          Text("Le micro reste ouvert : la musique n'est plus coupée (en qualité « appel » avec le "
+            + "micro des lunettes). Le mot « Claude » est cherché seulement quand le PC attend ; "
+            + "deux notes confirment qu'il t'a entendu.")
             .font(.footnote).foregroundStyle(.secondary)
         }
 

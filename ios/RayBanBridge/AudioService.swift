@@ -32,7 +32,26 @@ final class AudioService: NSObject {
   }
   /// Une seule configuration pendant l'écoute continue : lecture + micro de l'iPhone,
   /// sortie Bluetooth haute qualité, mélangée à la musique.
-  static let wakeOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
+  /// Micro de l'écoute continue : "glasses" (défaut, comme Meta : collé à la bouche, entend
+  /// surtout l'utilisateur ; le Bluetooth reste en mode appel, la musique continue en qualité
+  /// « appel ») ou "phone" (micro de l'iPhone, musique en haute qualité).
+  var wakeMic: String {
+    get { UserDefaults.standard.string(forKey: "wakeMic") ?? "glasses" }
+    set { UserDefaults.standard.set(newValue, forKey: "wakeMic") }
+  }
+  private(set) var wakeInput = "none"
+  var wakeOptions: AVAudioSession.CategoryOptions {
+    wakeMic == "glasses" ? [.mixWithOthers, .allowBluetoothHFP, .defaultToSpeaker]
+                         : [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
+  }
+
+  /// Change de micro : l'écoute est relancée (au premier plan si iOS l'exige).
+  func setWakeMic(_ mic: String) {
+    guard mic != wakeMic || !wake.running else { return }
+    wakeMic = mic
+    if wake.running { wake.stop() }
+    startWake()
+  }
 
   override init() {
     super.init()
@@ -74,16 +93,24 @@ final class AudioService: NSObject {
     }
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playAndRecord, mode: .default, options: Self.wakeOptions)
+      try session.setCategory(.playAndRecord, mode: .default, options: wakeOptions)
       try session.setActive(true)
-      if let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
-        try? session.setPreferredInput(mic)
+      let inputs = session.availableInputs ?? []
+      let glasses = inputs.first(where: { $0.portType == .bluetoothHFP })
+      let builtIn = inputs.first(where: { $0.portType == .builtInMic })
+      if wakeMic == "glasses", let glasses {
+        try? session.setPreferredInput(glasses)
+        wakeInput = "glasses"
+      } else {
+        if let builtIn { try? session.setPreferredInput(builtIn) }
+        wakeInput = "phone"
+        if wakeMic == "glasses" { log("micro des lunettes absent : micro de l'iPhone à la place") }
       }
       if keepAlive == nil { keepAlive = try Self.silentPlayer() }
       _ = keepAlive?.play()
       try wake.start()
       backgroundAudio = true
-      log("écoute continue : active (micro de l'iPhone, la musique n'est pas coupée)")
+      log("écoute continue : active (micro \(wakeInput == "glasses" ? "des lunettes" : "de l'iPhone"))")
     } catch {
       log("écoute continue impossible : \(error.localizedDescription)")
       startBackgroundAudio()

@@ -182,6 +182,12 @@ final class BridgeModel {
                                     "sample_rate": 16000]
         if r.woke && (body["include_audio"] as? Bool ?? true) { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
         return .json(200, reply)
+      case ("POST", "/v1/wake_mic"):
+        let mic = body["mic"] as? String ?? ""
+        guard ["glasses", "phone"].contains(mic) else { throw BridgeFailure.badRequest("mic : glasses ou phone") }
+        audio.setWakeMic(mic)
+        return .json(200, ["wake_mic": audio.wakeMic, "wake_input": audio.wakeInput,
+                           "wake_listening": audio.wake.running])
       case ("POST", "/v1/say"):
         let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw BridgeFailure.badRequest("texte vide") }
@@ -243,6 +249,8 @@ final class BridgeModel {
       "can_play": true,
       "can_wake": true,
       "wake_listening": audio.wake.running,
+      "wake_mic": audio.wakeMic,
+      "wake_input": audio.wakeInput,
     ]
   }
 }

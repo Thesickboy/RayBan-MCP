@@ -54,6 +54,42 @@ _WAKE_RE = re.compile(r"^\W*(?:(?:ok|okay|hey|eh|dis|alors)\W+)?(?:claude|clode|
                       re.IGNORECASE)
 
 
+_FOLD = str.maketrans("éèêëàâäôöûüùîïç", "eeeeaaaoouuuiic")
+_WAKE_TOKENS = {"claude": "Claude", "clode": "Claude", "claud": "Claude", "klod": "Claude",
+                "clod": "Claude", "ollama": "Ollama"}
+
+
+def find_wake(text: str) -> tuple[str, str] | None:
+    """(« Claude » ou « Ollama », ce qui suit) si le mot de réveil est dans la phrase."""
+    words = re.findall(r"[\w'-]+|[^\w\s]", text or "")
+    for i, w in enumerate(words):
+        name = _WAKE_TOKENS.get(w.lower().translate(_FOLD))
+        if name:
+            rest = " ".join(words[i + 1:])
+            rest = re.sub(r"\s+([,.!?;:])", r"\1", rest).lstrip(" ,.!?;:-")
+            return name, rest.strip()
+    return None
+
+
+def cue_wav() -> bytes:
+    """Deux notes montantes, 0,25 s : on reconnaît le réveil."""
+    import io
+    import math
+    import struct
+    import wave
+    rate, out = 16000, []
+    for freq, dur in ((660, 0.11), (990, 0.14)):
+        n = int(rate * dur)
+        for i in range(n):
+            fade = math.sin(math.pi * i / n)
+            out.append(int(0.35 * fade * math.sin(2 * math.pi * freq * i / rate) * 32767))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(struct.pack(f"<{len(out)}h", *out))
+    return buf.getvalue()
+
+
 def with_wake_name(text: str, name: str) -> str:
     """Après le mot de réveil, la phrase commence toujours par le nom (« Claude, … »)."""
     rest = _WAKE_RE.sub("", text.strip(), count=1).strip()
@@ -112,6 +148,8 @@ class GlassesIO:
 
     def _listen_continuous(self, awake: bool) -> str:
         """Micro de l'iPhone toujours ouvert (la musique n'est jamais coupée)."""
+        if not awake and self.stt_engine == "whisper":
+            return self._wake_on_pc()
         if awake:
             data = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
                                        self.wait_s, "auto", HINTS, True,
@@ -124,6 +162,40 @@ class GlassesIO:
             return ""
         name = "Ollama" if data.get("word") == "ollama" else "Claude"
         return with_wake_name(self._text(data), name)
+
+    def _wake_on_pc(self) -> str:
+        """Veille : l'iPhone envoie de courts morceaux de son, Whisper cherche « Claude ».
+
+        La reconnaissance de l'iPhone peut rester muette sur un micro ouvert en continu ;
+        Whisper, sur le PC, reconnaît le mot de réveil bien plus sûrement. Rien ne sort du
+        réseau local, et un morceau sans mot de réveil est oublié aussitôt.
+        """
+        data = audio.listen_phrase(self.client, self.lang, 12, 0.8, 4, "auto", HINTS, False, keep_audio=True)
+        apple = (data.get("transcript") or "").strip()
+        whisper = self._text(data)
+        # L'iPhone entend mieux le « Claude » du début, Whisper comprend mieux la suite.
+        by_whisper, by_apple = find_wake(whisper), find_wake(apple)
+        if by_whisper:
+            name, rest = by_whisper
+        elif by_apple:
+            name = by_apple[0]
+            rest = whisper if whisper and whisper != apple else by_apple[1]
+        else:
+            return ""
+        self.beep()
+        if len(rest.split()) >= 2:  # « Claude, combien de farine ? » dit d'une traite
+            return f"{name}, {rest}"
+        follow = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
+                                     self.wait_s, "auto", HINTS, False, keep_audio=True)
+        more = self._text(follow).strip()
+        return f"{name}, {rest} {more}".strip(" ,") if (rest or more) else name
+
+    def beep(self) -> None:
+        """Bip « je t'écoute » (n'arrête pas le micro de l'iPhone)."""
+        try:
+            self.client.post_json("/play", {"audio_b64": base64.b64encode(cue_wav()).decode()}, timeout=10)
+        except BridgeError:
+            pass
 
     def _text(self, data: dict) -> str:
         """Whisper sur le PC si possible (plus fiable), sinon le texte de l'iPhone."""

@@ -316,3 +316,32 @@ def test_whisper_text_preferred(monkeypatch):
     assert io._text({"transcript": "léonidas point direct", "audio_wav_b64": "UklGRg=="}) == "Leonida.direct à 19h"
     monkeypatch.setattr(stt, "transcribe", lambda *a: (_ for _ in ()).throw(stt.STTError("x")))
     assert io._text({"transcript": "texte iphone", "audio_wav_b64": "UklGRg=="}) == "texte iphone"
+
+
+def test_find_wake():
+    from cli_anything.rayban.core.talk import find_wake
+    assert find_wake("Claude, combien de farine ?") == ("Claude", "combien de farine?")
+    assert find_wake("ok Claude") == ("Claude", "")
+    assert find_wake("dis Ollama quelle heure") == ("Ollama", "quelle heure")
+    assert find_wake("je fais une pâte à crêpes") is None
+
+
+def test_wake_on_pc_uses_apple_wake_and_whisper_text(monkeypatch):
+    from cli_anything.rayban.core import stt, talk as talk_core
+
+    class Client:
+        def __init__(self):
+            self.played = 0
+
+        def listen_phrase(self, *a, **k):
+            return {"transcript": "Claude combien de farine", "audio_wav_b64": "UklGRg=="}
+
+        def post_json(self, path, body, timeout=None):
+            self.played += 1
+            return {"played": True}
+
+    monkeypatch.setattr(stt, "transcribe", lambda *a: "Combien de farine pour quatre ?")
+    c = Client()
+    io = talk_core.GlassesIO(c, "fr-FR", stt_spec="whisper")
+    assert io._wake_on_pc() == "Claude, Combien de farine pour quatre ?"
+    assert c.played == 1  # le bip
