@@ -21,11 +21,24 @@ final class AudioService: NSObject {
   private var busy = false
   private var keepAlive: AVAudioPlayer?
   private(set) var backgroundAudio = false
+  private var speaking = false
   var log: (String) -> Void = { _ in }
+
+  /// Écoute continue (mot de réveil) : voir WakeListener. Activée par défaut.
+  let wake = WakeListener()
+  var wakeEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: "wakeEnabled") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "wakeEnabled") }
+  }
+  /// Une seule configuration pendant l'écoute continue : lecture + micro de l'iPhone,
+  /// sortie Bluetooth haute qualité, mélangée à la musique.
+  static let wakeOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
 
   override init() {
     super.init()
     synthesizer.delegate = self
+    wake.playCue = { [weak self] in await self?.playCue() }
+    wake.log = { [weak self] line in self?.log(line) }
     let center = NotificationCenter.default
     center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
       [weak self] note in
@@ -52,6 +65,31 @@ final class AudioService: NSObject {
 
   // MARK: - Arrière-plan
 
+  /// Écoute continue : à lancer app au premier plan. Sinon, ancien mode (son silencieux seul).
+  func startWake() {
+    guard wakeEnabled, AVAudioApplication.shared.recordPermission == .granted,
+          SFSpeechRecognizer.authorizationStatus() == .authorized else {
+      startBackgroundAudio()
+      return
+    }
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playAndRecord, mode: .default, options: Self.wakeOptions)
+      try session.setActive(true)
+      if let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+        try? session.setPreferredInput(mic)
+      }
+      if keepAlive == nil { keepAlive = try Self.silentPlayer() }
+      _ = keepAlive?.play()
+      try wake.start()
+      backgroundAudio = true
+      log("écoute continue : active (micro de l'iPhone, la musique n'est pas coupée)")
+    } catch {
+      log("écoute continue impossible : \(error.localizedDescription)")
+      startBackgroundAudio()
+    }
+  }
+
   /// À appeler au démarrage, app au premier plan (seul moment où l'activation est permise).
   func startBackgroundAudio() {
     do {
@@ -67,12 +105,15 @@ final class AudioService: NSObject {
   }
 
   /// Vrai seulement si le son silencieux tourne vraiment (sinon iOS suspendra l'app).
-  var backgroundHealthy: Bool { backgroundAudio && keepAlive?.isPlaying == true }
+  var backgroundHealthy: Bool {
+    if wakeEnabled && wake.running { return true }
+    return backgroundAudio && keepAlive?.isPlaying == true
+  }
 
   private func resumeBackgroundAudio(reason: String) {
     guard keepAlive != nil || backgroundAudio else { return }
     log("audio : reprise (\(reason))")
-    startBackgroundAudio()
+    if wakeEnabled { startWake() } else { startBackgroundAudio() }
   }
 
   /// Mode veille : lecture seule, mélangée aux autres apps (musique, appels non coupés).
@@ -82,6 +123,7 @@ final class AudioService: NSObject {
 
   /// Après une écoute ou une phrase : revenir en veille sans couper la session.
   private func backToIdle() {
+    if wake.running { return }  // rien n'a changé : surtout ne pas toucher à l'audio
     let session = AVAudioSession.sharedInstance()
     try? session.setPreferredInput(nil)
     if backgroundAudio {
@@ -201,6 +243,15 @@ final class AudioService: NSObject {
     try await acquire(waitUpTo: 3)
     defer { busy = false }
 
+    if wake.running {
+      // Micro déjà ouvert : on écoute la phrase suivante sans rien basculer.
+      let r = try await wake.next(requireWake: false, words: [], lang: lang, hints: hints,
+                                  silence: phrase?.silence ?? 1.2, wait: phrase?.wait ?? seconds,
+                                  maxSpeech: seconds, timeout: seconds, cue: cue)
+      return ListenResult(wav: r.wav, transcript: r.transcript, source: "phone", seconds: r.seconds,
+                          speech: r.speech)
+    }
+
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
     // "phone" : micro de l'iPhone, son des lunettes laissé en A2DP (haute qualité) :
@@ -281,8 +332,26 @@ final class AudioService: NSObject {
     return ListenResult(wav: wav, transcript: transcript, source: used, seconds: duration, speech: heard)
   }
 
+  /// Attendre le mot de réveil, puis la demande (POST /v1/wake).
+  func waitForWake(words: [String], lang: String, hints: [String], silence: Double, wait: Double,
+                   maxSpeech: Double, timeout: Double, cue: Bool) async throws -> WakeListener.Result {
+    guard AVAudioApplication.shared.recordPermission == .granted else { throw BridgeFailure.micPermission }
+    if !wake.running {
+      guard UIApplication.shared.applicationState == .active else {
+        throw BridgeFailure(status: 409, code: "app_in_background",
+                            message: "Écoute continue arrêtée (appel, Siri…) : rouvre l'app RayBan Bridge.")
+      }
+      startWake()
+      guard wake.running else { throw BridgeFailure.badRequest("écoute continue impossible (voir le journal de l'app)") }
+    }
+    try await acquire(waitUpTo: 3)
+    defer { busy = false }
+    return try await wake.next(requireWake: true, words: words, lang: lang, hints: hints, silence: silence,
+                               wait: wait, maxSpeech: maxSpeech, timeout: timeout, cue: cue)
+  }
+
   /// Petit bip « à toi de parler ». Sans importance s'il échoue.
-  private func playCue() async {
+  func playCue() async {
     let rate = 16_000.0
     let count = AVAudioFrameCount(rate * 0.12)
     guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
@@ -349,7 +418,25 @@ final class AudioService: NSObject {
 
   // MARK: - Parler
 
+  /// Pendant l'écoute continue, parler ne change pas l'audio : on attend seulement que la
+  /// phrase précédente soit finie, et on coupe l'oreille pour ne pas s'entendre.
+  private func acquireSpeaking() async throws {
+    let deadline = Date().addingTimeInterval(45)
+    while speaking {
+      if Date() > deadline { throw BridgeFailure.busy }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    speaking = true
+  }
+
   func say(text: String, lang: String, rate: Float) async throws -> (duration: Double, route: String) {
+    if wake.running {
+      try await acquireSpeaking()
+      defer { speaking = false }
+      wake.mute()
+      defer { wake.unmute() }
+      return (await speakNow(text: text, lang: lang, rate: rate), Self.routeText())
+    }
     try await acquire(waitUpTo: 45)
     defer { busy = false }
     let session = AVAudioSession.sharedInstance()
@@ -358,7 +445,10 @@ final class AudioService: NSObject {
     // on parle alors par-dessus, sans les baisser.
     try Self.prepare(session, .playback, Self.playbackTries())
     let route = Self.routeText()
+    return (await speakNow(text: text, lang: lang, rate: rate), route)
+  }
 
+  private func speakNow(text: String, lang: String, rate: Float) async -> Double {
     let utterance = AVSpeechUtterance(string: text)
     utterance.voice = AVSpeechSynthesisVoice(language: lang)
     utterance.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, rate))
@@ -370,7 +460,7 @@ final class AudioService: NSObject {
       currentUtterance = ObjectIdentifier(utterance)
       synthesizer.speak(utterance)
     }
-    return (Date().timeIntervalSince(start), route)
+    return Date().timeIntervalSince(start)
   }
 
   /// Seule la fin de LA phrase en cours compte (l'annulation d'une ancienne arrive en retard).
@@ -387,12 +477,22 @@ final class AudioService: NSObject {
 extension AudioService {
   /// Joue un fichier audio (WAV, MP3, M4A…) envoyé par le PC, dans les lunettes.
   func play(_ data: Data) async throws -> (duration: Double, route: String) {
+    if wake.running {
+      try await acquireSpeaking()
+      defer { speaking = false }
+      wake.mute()
+      defer { wake.unmute() }
+      return try await playNow(data, route: Self.routeText())
+    }
     try await acquire(waitUpTo: 45)
     defer { busy = false }
     let session = AVAudioSession.sharedInstance()
     defer { backToIdle() }
     try Self.prepare(session, .playback, Self.playbackTries())
-    let route = Self.routeText()
+    return try await playNow(data, route: Self.routeText())
+  }
+
+  private func playNow(_ data: Data, route: String) async throws -> (duration: Double, route: String) {
     let player: AVAudioPlayer
     do {
       player = try AVAudioPlayer(data: data)

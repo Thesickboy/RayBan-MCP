@@ -8,12 +8,13 @@ Deux états :
 
 from __future__ import annotations
 
+import base64
 import re
 import threading
 import time
 from collections.abc import Callable
 
-from cli_anything.rayban.core import audio, intent
+from cli_anything.rayban.core import audio, intent, stt
 from cli_anything.rayban.core.agent import is_yes
 from cli_anything.rayban.core.brain import Brain, BrainError
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
@@ -49,22 +50,93 @@ def chunks(text: str, size: int = MAX_CHUNK) -> list[str]:
     return out
 
 
+_WAKE_RE = re.compile(r"^\W*(?:(?:ok|okay|hey|eh|dis|alors)\W+)?(?:claude|clode|claud|ollama)\b[\s,.!?:;-]*",
+                      re.IGNORECASE)
+
+
+def with_wake_name(text: str, name: str) -> str:
+    """Après le mot de réveil, la phrase commence toujours par le nom (« Claude, … »)."""
+    rest = _WAKE_RE.sub("", text.strip(), count=1).strip()
+    return f"{name}, {rest}" if rest else name
+
+
 class GlassesIO:
     """Micro et haut-parleur des lunettes, via le pont."""
 
     def __init__(self, client: BridgeClient, lang: str, max_seconds: float = 30,
                  silence_s: float = 1.2, wait_s: float = 8, source: str = "auto",
-                 sleep_mic: str = "glasses"):
+                 sleep_mic: str = "glasses", stt_spec: str | None = "iphone", wake_timeout_s: float = 12):
         self.client, self.lang, self.source, self.sleep_mic = client, lang, source, sleep_mic
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
+        self.wake_timeout_s = wake_timeout_s
+        self._can_wake: bool | None = None
+        try:
+            self.stt_engine, self.stt_model = stt.parse(stt_spec)
+        except stt.STTError:
+            self.stt_engine, self.stt_model = "iphone", stt.DEFAULT_MODEL
+
+    def warm(self) -> None:
+        """Charge Whisper avant la première phrase (sinon ~10 s d'attente la première fois)."""
+        if self.stt_engine == "whisper":
+            try:
+                stt.warm(self.stt_model)
+            except stt.STTError:
+                self.stt_engine = "iphone"
+
+    def can_wake(self) -> bool:
+        if self._can_wake is None:
+            try:
+                self._can_wake = bool(self.client.status().get("can_wake"))
+            except BridgeError:
+                return False
+            except Exception:  # client sans status (tests, ancien pont)
+                self._can_wake = False
+        return self._can_wake
 
     def listen(self, cue: bool = True) -> str:
+        """`cue=False` = veille : attendre « Claude » ; sinon écouter la phrase suivante."""
+        if self.can_wake():
+            try:
+                return self._listen_continuous(awake=cue)
+            except BridgeError as e:
+                if e.code != "not_found":
+                    raise
+                self._can_wake = False  # ancienne app : ancienne méthode
         # Pas de bip en veille : il reviendrait toutes les quelques secondes.
         # En veille avec sleep_mic=phone : micro de l'iPhone, les lunettes restent en
         # haute qualité (le micro des lunettes fait passer le Bluetooth en mode appel).
         source = "phone" if (not cue and self.sleep_mic == "phone") else self.source
-        return audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
-                                   self.wait_s, source, HINTS, cue).get("transcript") or ""
+        data = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
+                                   self.wait_s, source, HINTS, cue, keep_audio=self.stt_engine == "whisper")
+        return self._text(data)
+
+    def _listen_continuous(self, awake: bool) -> str:
+        """Micro de l'iPhone toujours ouvert (la musique n'est jamais coupée)."""
+        if awake:
+            data = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
+                                       self.wait_s, "auto", HINTS, True,
+                                       keep_audio=self.stt_engine == "whisper")
+            return self._text(data)
+        data = self.client.wake(["claude", "ollama"], self.lang, HINTS, self.silence_s, 6,
+                                self.max_seconds, self.wake_timeout_s, cue=True,
+                                include_audio=self.stt_engine == "whisper")
+        if not data.get("woke"):
+            return ""
+        name = "Ollama" if data.get("word") == "ollama" else "Claude"
+        return with_wake_name(self._text(data), name)
+
+    def _text(self, data: dict) -> str:
+        """Whisper sur le PC si possible (plus fiable), sinon le texte de l'iPhone."""
+        apple = (data.get("transcript") or "").strip()
+        b64 = data.get("audio_wav_b64")
+        if self.stt_engine == "whisper" and b64:
+            try:
+                text = stt.transcribe(base64.b64decode(b64), self.lang, self.stt_model, HINTS)
+                if text:
+                    return text
+            except Exception:  # Whisper indisponible : le texte de l'iPhone suffit
+                pass
+        return apple
 
     def say(self, text: str) -> None:
         for part in chunks(for_speech(text)):
@@ -163,6 +235,8 @@ class Conversation:
 
     def warm(self) -> None:
         threading.Thread(target=self.brains[self.current].warm, daemon=True).start()
+        if hasattr(self.io, "warm"):
+            threading.Thread(target=self.io.warm, daemon=True).start()
 
     def ask(self, question: str) -> None:
         """Interroge le cerveau actif ; dit « Je cherche » si ça dure."""

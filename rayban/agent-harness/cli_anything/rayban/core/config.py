@@ -27,6 +27,7 @@ DEFAULTS = {
     "notify_min_seconds": "60",  # durée minimale d'un travail pour annoncer sa fin
     "voice": "iphone",  # iphone, ou piper:<voix> (voix fabriquée sur le PC)
     "voice_effect": "jarvis",  # jarvis ou none (voix du PC seulement)
+    "stt": "",  # transcription : whisper[:modèle] (défaut si installé) ou iphone
     "sleep_mic": "glasses",  # micro en veille : glasses, ou phone (la musique n'est pas coupée)
 }
 KEYS = tuple(DEFAULTS)
@@ -38,7 +39,7 @@ ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
        "claude_access": "RAYBAN_CLAUDE_ACCESS", "claude_dirs": "RAYBAN_CLAUDE_DIRS",
        "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS",
        "voice": "RAYBAN_VOICE", "voice_effect": "RAYBAN_VOICE_EFFECT",
-       "sleep_mic": "RAYBAN_SLEEP_MIC"}
+       "sleep_mic": "RAYBAN_SLEEP_MIC", "stt": "RAYBAN_STT"}
 
 
 def dirs(cfg: dict) -> list[str]:

@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
   @Bindable var model: BridgeModel
   @State private var micStatus = "?"
+  @State private var wakeTick = 0
 
   var body: some View {
     NavigationStack {
@@ -55,9 +56,24 @@ struct ContentView: View {
             Task {
               let r = await model.audio.requestPermissions()
               micStatus = "micro \(r.mic ? "✓" : "✗"), voix \(r.speech ? "✓" : "✗")"
+              if r.mic && r.speech { model.audio.startWake(); wakeTick += 1 }
             }
           }
           LabeledContent("Micro / voix", value: micStatus)
+        }
+
+        Section("Écoute continue") {
+          Toggle("Mot de réveil « Claude » (micro de l'iPhone)", isOn: Binding(
+            get: { model.audio.wakeEnabled },
+            set: { on in
+              model.audio.wakeEnabled = on
+              if on { model.audio.startWake() } else { model.audio.wake.stop(); model.audio.startBackgroundAudio() }
+              wakeTick += 1
+            }))
+          LabeledContent("État", value: wakeTick >= 0 && model.audio.wake.running ? "micro ouvert" : "arrêtée")
+          Text("Le micro reste ouvert sans couper la musique ; le mot « Claude » est reconnu sur "
+            + "l'iPhone, seulement quand le PC attend. Un bip confirme qu'il t'a entendu.")
+            .font(.footnote).foregroundStyle(.secondary)
         }
 
         Section("Essais") {

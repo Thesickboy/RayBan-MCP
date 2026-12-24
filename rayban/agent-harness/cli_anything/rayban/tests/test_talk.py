@@ -243,7 +243,7 @@ def test_sleep_mic_phone_only_while_asleep():
         def __init__(self):
             self.sources = []
 
-        def listen_phrase(self, max_s, silence, wait, lang, source, hints, cue=True):
+        def listen_phrase(self, max_s, silence, wait, lang, source, hints, cue=True, include_audio=False):
             self.sources.append((source, cue))
             return {"transcript": ""}
 
@@ -255,3 +255,64 @@ def test_sleep_mic_phone_only_while_asleep():
     io2 = talk_core.GlassesIO(Client(), "fr-FR")
     io2.listen(cue=False)
     assert io2.client.sources == [("auto", False)]
+
+
+def test_with_wake_name():
+    from cli_anything.rayban.core.talk import with_wake_name
+    assert with_wake_name("Claude, aide-moi pour la pâte", "Claude") == "Claude, aide-moi pour la pâte"
+    assert with_wake_name("ok clode combien de farine", "Claude") == "Claude, combien de farine"
+    assert with_wake_name("combien de farine", "Claude") == "Claude, combien de farine"
+    assert with_wake_name("Claude.", "Claude") == "Claude"
+
+
+def test_continuous_listening_uses_wake_then_phrase(monkeypatch):
+    from cli_anything.rayban.core import talk as talk_core
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+
+        def status(self):
+            return {"can_wake": True}
+
+        def wake(self, words, lang, hints, silence, wait, max_s, timeout, cue=True, include_audio=True):
+            self.calls.append(("wake", cue))
+            return {"woke": True, "word": "claude", "transcript": "clode il faut combien d'oeufs"}
+
+        def listen_phrase(self, max_s, silence, wait, lang, source, hints, cue=True, include_audio=False):
+            self.calls.append(("listen", source, cue, include_audio))
+            return {"transcript": "trois", "speech": True}
+
+    c = Client()
+    io = talk_core.GlassesIO(c, "fr-FR", stt_spec="iphone")
+    assert io.listen(cue=False) == "Claude, il faut combien d'oeufs"
+    assert io.listen(cue=True) == "trois"
+    assert c.calls == [("wake", True), ("listen", "auto", True, False)]
+
+
+def test_old_bridge_without_wake_falls_back():
+    from cli_anything.rayban.core import talk as talk_core
+    from cli_anything.rayban.utils.rayban_backend import BridgeError
+
+    class Client:
+        def status(self):
+            return {"can_wake": True}
+
+        def wake(self, *a, **k):
+            raise BridgeError("not_found", "/v1/wake", 404)
+
+        def listen_phrase(self, *a, **k):
+            return {"transcript": "Claude bonjour"}
+
+    io = talk_core.GlassesIO(Client(), "fr-FR", stt_spec="iphone")
+    assert io.listen(cue=False) == "Claude bonjour"
+    assert io._can_wake is False
+
+
+def test_whisper_text_preferred(monkeypatch):
+    from cli_anything.rayban.core import stt, talk as talk_core
+    monkeypatch.setattr(stt, "transcribe", lambda wav, lang, model, hints: "Leonida.direct à 19h")
+    io = talk_core.GlassesIO(object(), "fr-FR", stt_spec="whisper")
+    assert io._text({"transcript": "léonidas point direct", "audio_wav_b64": "UklGRg=="}) == "Leonida.direct à 19h"
+    monkeypatch.setattr(stt, "transcribe", lambda *a: (_ for _ in ()).throw(stt.STTError("x")))
+    assert io._text({"transcript": "texte iphone", "audio_wav_b64": "UklGRg=="}) == "texte iphone"

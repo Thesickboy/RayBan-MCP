@@ -262,6 +262,13 @@ vite que le temps réel sur une GTX 1080 Ti (environ 1 s avant le premier mot). 
 découpées en phrases : la suivante se calcule pendant que la précédente est jouée. Le serveur
 n'écoute que sur `127.0.0.1`.
 
+**Mot de réveil et transcription.** Avec une app récente, le micro de l'iPhone reste ouvert en
+permanence dans une seule configuration audio (la musique n'est jamais coupée), le mot « Claude »
+est reconnu sur l'iPhone, un bip confirme qu'il t'a entendu, et ta demande est transcrite sur le
+PC par Whisper (`pip install faster-whisper` ; carte NVIDIA si elle est là, sinon processeur), bien
+plus fiable pour les noms et les nombres. `config set --stt iphone` garde la transcription de
+l'iPhone.
+
 **Musique pendant la conversation.** Ouvrir le micro des lunettes fait passer le Bluetooth en mode
 « appel » : la musique se coupe ou perd en qualité. `config set --sleep-mic phone` (ou
 `talk --sleep-mic phone`) écoute le mot de réveil avec le micro de l'iPhone pendant la veille : la

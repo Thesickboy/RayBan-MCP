@@ -37,7 +37,11 @@ final class BridgeModel {
     refreshAddress()
     // Après un appel ou Siri, le son silencieux peut être arrêté sans qu'iOS le dise :
     // on vérifie qu'il tourne vraiment, pas seulement qu'il a déjà tourné.
-    if !audio.backgroundHealthy { audio.startBackgroundAudio() }
+    if audio.wakeEnabled {
+      if !audio.wake.running { audio.startWake() }
+    } else if !audio.backgroundHealthy {
+      audio.startBackgroundAudio()
+    }
     server?.ensureRunning()
   }
 
@@ -158,6 +162,26 @@ final class BridgeModel {
                                     "seconds": r.seconds, "speech": r.speech, "sample_rate": 16000]
         if body["include_audio"] as? Bool ?? true { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
         return .json(200, reply)
+      case ("POST", "/v1/wake"):
+        let words = (body["words"] as? [String] ?? ["claude", "ollama"]).map(WakeListener.fold)
+        let timeout = (body["timeout_s"] as? Double) ?? 25
+        let silence = (body["silence_s"] as? Double) ?? 1.2
+        let wait = (body["wait_s"] as? Double) ?? 6
+        let maxSpeech = (body["max_seconds"] as? Double) ?? 30
+        guard !words.isEmpty, (1...55).contains(timeout), (0.3...5).contains(silence),
+              (1...30).contains(wait), (1...60).contains(maxSpeech) else {
+          throw BridgeFailure.badRequest("words non vide, timeout_s 1-55, silence_s 0.3-5, wait_s 1-30, max_seconds 1-60")
+        }
+        let r = try await audio.waitForWake(words: words, lang: body["lang"] as? String ?? "fr-FR",
+                                            hints: body["hints"] as? [String] ?? [], silence: silence,
+                                            wait: wait, maxSpeech: maxSpeech, timeout: timeout,
+                                            cue: body["cue"] as? Bool ?? true)
+        if r.woke { log("réveil « \(r.word ?? "?") »") }
+        var reply: [String: Any] = ["woke": r.woke, "word": r.word.map { $0 as Any } ?? NSNull(), "transcript": r.transcript,
+                                    "source": "phone", "seconds": r.seconds, "speech": r.speech,
+                                    "sample_rate": 16000]
+        if r.woke && (body["include_audio"] as? Bool ?? true) { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
+        return .json(200, reply)
       case ("POST", "/v1/say"):
         let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw BridgeFailure.badRequest("texte vide") }
@@ -217,6 +241,8 @@ final class BridgeModel {
       "audio_route": AudioService.routeText(),
       "background_audio": audio.backgroundHealthy,
       "can_play": true,
+      "can_wake": true,
+      "wake_listening": audio.wake.running,
     ]
   }
 }

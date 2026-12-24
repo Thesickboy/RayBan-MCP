@@ -55,10 +55,15 @@ AGENT_PROMPT = (
     "seule action à la fois, la plus simple possible. Ne supprime rien, ne pousse rien, n'envoie "
     "rien vers l'extérieur sans demande explicite.\n"
     "Sessions Claude Code : ListAgents liste les sessions ouvertes sur l'ordinateur, SendMessage "
-    "leur écrit (utilise le nom exact). Quand l'utilisateur veut parler à une session, envoie-lui "
-    "sa demande en lui disant de répondre par SendMessage à la session « {name} », puis dis à "
-    "l'utilisateur que tu attends la réponse. Quand tu reçois un message d'une autre session, "
-    "résume-le pour l'utilisateur en une phrase : « La session X dit : … ».\n"
+    "leur écrit (utilise le nom exact). Quand l'utilisateur veut parler à une session, transmets "
+    "sa demande FIDÈLEMENT : reprends ses mots, avec chaque nom, nombre, heure, choix et "
+    "consigne, sans rien résumer ni ajouter ; si un mot semble mal transcrit, écris ta "
+    "correction suivie de ce qu'il a dit entre crochets. Ajoute que la réponse doit être envoyée "
+    "par SendMessage à la session « {name} », complète mais sans détails techniques inutiles. "
+    "Puis dis à l'utilisateur que tu attends la réponse. Quand tu reçois un message d'une autre "
+    "session, rapporte-le fidèlement : « La session X dit : … », avec toutes les questions qu'elle "
+    "pose, les choix proposés, les nombres et ce qu'elle attend de lui, en deux à cinq phrases "
+    "courtes ; s'il est plus long, donne l'essentiel puis propose le détail.\n"
     "Nouvelle session : quand l'utilisateur demande de créer, lancer ou ouvrir une session, "
     "trouve le dossier avec mcp__rayban__pc_find_projects (s'il y a plusieurs résultats "
     "plausibles, demande lequel), puis ouvre-la avec mcp__rayban__pc_new_session en reprenant "
@@ -110,7 +115,7 @@ def describe(tool: str, data: dict) -> str:
         return (f"J'ouvre une nouvelle session Claude dans le projet {folder}, avec la demande : "
                 f"{_short(data.get('prompt'), 160)}.{edits}")
     if tool == "SendMessage":
-        return f"J'envoie à la session {data.get('to') or '?'} : {_short(data.get('message'), 200)}."
+        return f"J'envoie à la session {data.get('to') or '?'} : {_short(data.get('message'), 400)}."
     return f"Je vais utiliser l'outil {tool.replace('mcp__rayban__', '').replace('_', ' ')}."
 
 

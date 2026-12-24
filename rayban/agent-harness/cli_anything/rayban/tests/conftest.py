@@ -8,3 +8,4 @@ import pytest
 def _isolated_config(tmp_path, monkeypatch):
     monkeypatch.setenv("RAYBAN_CONFIG", str(tmp_path / "rayban-config.json"))
     monkeypatch.setenv("RAYBAN_VOICE", "iphone")
+    monkeypatch.setenv("RAYBAN_STT", "iphone")  # pas de Whisper (lourd) pendant les tests

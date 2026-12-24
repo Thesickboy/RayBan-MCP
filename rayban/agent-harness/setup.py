@@ -13,6 +13,7 @@ setup(
     extras_require={
         "mcp": ["mcp>=2.0"],
         "voice": ["piper-tts>=1.3"],  # GPL-3.0, facultatif : voix fabriquée sur le PC
+        "stt": ["faster-whisper>=1.0"],  # MIT, facultatif : transcription Whisper sur le PC
         "test": ["pytest>=7", "pillow>=10"],
     },
     entry_points={

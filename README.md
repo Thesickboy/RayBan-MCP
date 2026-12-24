@@ -391,6 +391,12 @@ The first sentence after start-up takes about 15 s; after that the small 0.6B mo
 real time on a GTX 1080 Ti (about 1 s before the first word). Answers are split into sentences and the
 next one is generated while the current one plays. The server only listens on `127.0.0.1`.
 
+**Wake word and transcription.** With a recent app, the iPhone microphone stays open all the time
+in a single audio setup (music is never cut), the word "Claude" is spotted on the iPhone, a beep
+confirms it heard you, and your request is transcribed on the computer by Whisper
+(`pip install faster-whisper`; NVIDIA GPU if available, otherwise CPU), which gets names and
+numbers right far more often. `config set --stt iphone` keeps the iPhone transcription instead.
+
 **Music while talking.** Opening the glasses' microphone switches Bluetooth to "call" mode, which cuts
 or degrades music. `config set --sleep-mic phone` (or `talk --sleep-mic phone`) listens for the wake
 word with the iPhone microphone while the conversation is asleep, so music stays in high quality; keep

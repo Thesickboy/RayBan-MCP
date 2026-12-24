@@ -172,13 +172,25 @@ class BridgeClient:
         )
 
     def listen_phrase(self, max_seconds: float, silence_s: float, wait_s: float, lang: str,
-                      source: str, hints: list[str], cue: bool = True) -> dict:
+                      source: str, hints: list[str], cue: bool = True,
+                      include_audio: bool = False) -> dict:
         return self.post_json(
             "/listen",
             {"seconds": max_seconds, "lang": lang, "transcribe": True, "source": source,
              "until_silence": True, "silence_s": silence_s, "wait_s": wait_s,
-             "hints": hints, "include_audio": False, "cue": cue},
+             "hints": hints, "include_audio": include_audio, "cue": cue},
             timeout=wait_s + max_seconds + 40,
+        )
+
+    def wake(self, words: list[str], lang: str, hints: list[str], silence_s: float, wait_s: float,
+             max_seconds: float, timeout_s: float, cue: bool = True, include_audio: bool = True) -> dict:
+        """Écoute continue : attend le mot de réveil puis la demande (pont récent)."""
+        return self.post_json(
+            "/wake",
+            {"words": words, "lang": lang, "hints": hints, "silence_s": silence_s, "wait_s": wait_s,
+             "max_seconds": max_seconds, "timeout_s": timeout_s, "cue": cue,
+             "include_audio": include_audio},
+            timeout=timeout_s + wait_s + max_seconds + 30,
         )
 
     def say(self, text: str, lang: str, rate: float) -> dict:

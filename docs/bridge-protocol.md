@@ -114,6 +114,26 @@ Corps : `{"audio_b64": "<WAV, MP3 ou M4A en base64>"}`. Joue le son dans les lun
 l'arrière-plan que `/v1/say`. Ponts récents seulement (`"can_play": true` dans
 `/v1/status`) ; un ancien pont répond `404 not_found`, et la CLI retombe alors sur `/v1/say`.
 
+### `POST /v1/wake` (écoute continue)
+Le micro de l'iPhone reste ouvert en permanence dans une seule configuration audio (lecture +
+enregistrement, sortie Bluetooth A2DP, mélangée aux autres apps) : la musique n'est jamais coupée.
+Cette requête attend le mot de réveil, joue le bip, puis écoute la demande jusqu'au silence.
+Le mot est cherché par la reconnaissance vocale d'Apple, sur l'iPhone quand la langue le permet,
+et seulement pendant la requête.
+
+Corps : `{"words": ["claude", "ollama"], "lang": "fr-FR", "timeout_s": 12, "silence_s": 1.2,
+"wait_s": 6, "max_seconds": 30, "cue": true, "include_audio": true, "hints": []}`
+(`timeout_s` 1 à 55 : attente maximale du mot).
+
+Réponse `200` : `{"woke": true, "word": "claude", "transcript": "Claude, …", "source": "phone",
+"seconds": 3.2, "speech": true, "sample_rate": 16000, "audio_wav_b64": "…"}` ; sans mot de réveil
+dans le délai : `{"woke": false, …}`. L'audio contient les 2,5 s d'avant le mot de réveil
+(« Claude, aide-moi… » dit d'une traite arrive entier). Pendant l'écoute continue, `/v1/listen`
+écoute la phrase suivante par le même micro, et `/v1/say` / `/v1/play` n'arrêtent pas le micro
+(il est mis en sourdine pendant que les lunettes parlent). Erreur `app_in_background` si l'écoute
+a été arrêtée (appel, Siri) : rouvrir l'app la relance. `/v1/status` : `can_wake`,
+`wake_listening`.
+
 ### `POST /v1/say`
 Corps : `{"text": "Bonjour", "lang": "fr-FR", "rate": 0.5}`.
 Lit le texte à voix haute (synthèse vocale iOS), le son sort dans les lunettes
