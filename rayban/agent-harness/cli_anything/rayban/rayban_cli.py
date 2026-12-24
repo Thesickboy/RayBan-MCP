@@ -163,15 +163,22 @@ def config_show(ctx):
               help="Micro de talk en veille : glasses, ou phone (la musique n'est pas coupée).")
 @click.option("--stt", default=None,
               help="Transcription : whisper (sur le PC, plus fiable), whisper:<modèle> ou iphone.")
+@click.option("--voice-check", type=click.Choice(["on", "off"]), default=None,
+              help="on : ignorer les phrases qui ne sont pas ta voix (après « voice enroll »).")
+@click.option("--voice-threshold", default=None, type=click.FloatRange(0, 1),
+              help="Ressemblance minimale avec ta voix (défaut 0.45 ; plus haut = plus strict).")
 @click.pass_context
 def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url,
-               claude_access, claude_dirs, notify_min_seconds, voice, voice_effect, sleep_mic, stt):
+               claude_access, claude_dirs, notify_min_seconds, voice, voice_effect, sleep_mic, stt,
+               voice_check, voice_threshold):
     """Enregistre des valeurs dans le fichier de configuration."""
     updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
                "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
                "ollama_url": ollama_url, "claude_access": claude_access, "claude_dirs": claude_dirs,
                "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds),
-               "voice": voice, "voice_effect": voice_effect, "sleep_mic": sleep_mic, "stt": stt}
+               "voice": voice, "voice_effect": voice_effect, "sleep_mic": sleep_mic, "stt": stt,
+               "voice_check": voice_check,
+               "voice_threshold": None if voice_threshold is None else str(voice_threshold)}
     updates = {k: v for k, v in updates.items() if v is not None}
     if voice is not None:
         from cli_anything.rayban.core import voice as voice_core
@@ -319,6 +326,56 @@ def voice_install(ctx, name):
     run(ctx, do, lambda d: f"✓ voix installée et choisie : {d['voice']}")
 
 
+ENROLL_PHRASES = (
+    "Dis une phrase normale, par exemple ce que tu fais en ce moment.",
+    "Encore une, par exemple : Claude, combien de farine pour quatre personnes ?",
+    "Une autre, un peu plus longue, comme si tu parlais à quelqu'un.",
+    "Dernière : dis ce que tu veux pendant quelques secondes.",
+)
+
+
+@voice.command("enroll")
+@click.option("--phrases", default=4, type=click.IntRange(2, 4), show_default=True)
+@click.pass_context
+def voice_enroll(ctx, phrases):
+    """Enregistre ta voix (une fois) pour ignorer la télé, les vidéos et les autres."""
+    from cli_anything.rayban.core import audio as audio_core, speaker
+    import base64 as b64
+
+    def do():
+        if not speaker.available():
+            raise click.ClickException("Installe d'abord : pip install sherpa-onnx")
+        cfg = get_cfg(ctx)
+        client = make_client(ctx)
+        recs = []
+        for i in range(phrases):
+            audio_core.say(client, ENROLL_PHRASES[i], cfg["lang"])
+            data = audio_core.listen_phrase(client, cfg["lang"], 12, 1.2, 8, "auto", [], True,
+                                            keep_audio=True)
+            if data.get("audio_wav_b64"):
+                recs.append(b64.b64decode(data["audio_wav_b64"]))
+            if not ctx.obj.get("json"):
+                click.echo(f"phrase {i + 1} : {data.get('transcript') or '(rien compris)'}")
+        result = speaker.enroll(recs)
+        audio_core.say(client, "C'est noté, je reconnais ta voix.", cfg["lang"])
+        config_core.save({"voice_check": "on"})
+        return {**result, "voice_check": "on"}
+    run(ctx, do, lambda d: f"✓ voix enregistrée ({d['phrases']} phrases), vérification activée")
+
+
+@voice.command("forget")
+@click.pass_context
+def voice_forget(ctx):
+    """Efface l'empreinte de ta voix et coupe la vérification."""
+    from cli_anything.rayban.core import speaker
+
+    def do():
+        gone = speaker.forget()
+        config_core.save({"voice_check": "off"})
+        return {"deleted": gone, "voice_check": "off"}
+    run(ctx, do, lambda d: "✓ empreinte effacée" if d["deleted"] else "Aucune empreinte enregistrée.")
+
+
 @voice.command("try")
 @click.argument("text", nargs=-1)
 @click.option("--voice", "spec", default=None, help="Voix à essayer (défaut : config).")
@@ -408,7 +465,10 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
     def do():
         io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
             make_client(ctx), cfg["lang"], max_seconds, silence,
-            sleep_mic=sleep_mic or cfg.get("sleep_mic", "glasses"), stt_spec=cfg.get("stt") or "")
+            sleep_mic=sleep_mic or cfg.get("sleep_mic", "glasses"), stt_spec=cfg.get("stt") or "",
+            voice_check=str(cfg.get("voice_check", "off")).lower() in ("on", "1", "true", "yes"),
+            voice_threshold=float(cfg.get("voice_threshold") or 0.45),
+            log=None if ctx.obj.get("json") else (lambda m: click.echo(m)))
         conv = talk_core.Conversation(io, brain_core.make_brains(cfg), cfg["brain"], always_name,
                                       talk_printer(ctx), idle_exit, inbox=notify_core.take)
         with notify_core.talk_session():

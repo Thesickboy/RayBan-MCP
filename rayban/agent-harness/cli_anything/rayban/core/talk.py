@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from cli_anything.rayban.core import audio, intent, stt
+from cli_anything.rayban.core import speaker, audio, intent, stt
 from cli_anything.rayban.core.agent import is_yes
 from cli_anything.rayban.core.brain import Brain, BrainError
 from cli_anything.rayban.utils.rayban_backend import BridgeClient, BridgeError
@@ -101,8 +101,13 @@ class GlassesIO:
 
     def __init__(self, client: BridgeClient, lang: str, max_seconds: float = 30,
                  silence_s: float = 1.2, wait_s: float = 8, source: str = "auto",
-                 sleep_mic: str = "glasses", stt_spec: str | None = "iphone", wake_timeout_s: float = 12):
+                 sleep_mic: str = "glasses", stt_spec: str | None = "iphone", wake_timeout_s: float = 12,
+                 voice_check: bool = False, voice_threshold: float = 0.45,
+                 log: Callable[[str], None] | None = None):
         self.client, self.lang, self.source, self.sleep_mic = client, lang, source, sleep_mic
+        self.voice_check = voice_check and speaker.available() and speaker.enrolled()
+        self.voice_threshold = voice_threshold
+        self.log = log or (lambda msg: None)
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
         self.wake_timeout_s = wake_timeout_s
         self._can_wake: bool | None = None
@@ -118,6 +123,11 @@ class GlassesIO:
                 stt.warm(self.stt_model)
             except stt.STTError:
                 self.stt_engine = "iphone"
+        if self.voice_check:
+            try:
+                speaker.warm()
+            except Exception:  # pas de vérification plutôt que pas de conversation
+                self.voice_check = False
 
     def can_wake(self) -> bool:
         if self._can_wake is None:
@@ -143,7 +153,7 @@ class GlassesIO:
         # haute qualité (le micro des lunettes fait passer le Bluetooth en mode appel).
         source = "phone" if (not cue and self.sleep_mic == "phone") else self.source
         data = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
-                                   self.wait_s, source, HINTS, cue, keep_audio=self.stt_engine == "whisper")
+                                   self.wait_s, source, HINTS, cue, keep_audio=self.wants_audio)
         return self._text(data)
 
     def _listen_continuous(self, awake: bool) -> str:
@@ -153,11 +163,11 @@ class GlassesIO:
         if awake:
             data = audio.listen_phrase(self.client, self.lang, self.max_seconds, self.silence_s,
                                        self.wait_s, "auto", HINTS, True,
-                                       keep_audio=self.stt_engine == "whisper")
+                                       keep_audio=self.wants_audio)
             return self._text(data)
         data = self.client.wake(["claude", "ollama"], self.lang, HINTS, self.silence_s, 6,
                                 self.max_seconds, self.wake_timeout_s, cue=True,
-                                include_audio=self.stt_engine == "whisper")
+                                include_audio=self.wants_audio)
         if not data.get("woke"):
             return ""
         name = "Ollama" if data.get("word") == "ollama" else "Claude"
@@ -197,10 +207,25 @@ class GlassesIO:
         except BridgeError:
             pass
 
+    @property
+    def wants_audio(self) -> bool:
+        return self.stt_engine == "whisper" or self.voice_check
+
     def _text(self, data: dict) -> str:
-        """Whisper sur le PC si possible (plus fiable), sinon le texte de l'iPhone."""
+        """Whisper sur le PC si possible (plus fiable), sinon le texte de l'iPhone.
+
+        Avec la vérification de voix, une phrase qui n'est pas de l'utilisateur donne "".
+        """
         apple = (data.get("transcript") or "").strip()
         b64 = data.get("audio_wav_b64")
+        if self.voice_check and b64:
+            try:
+                ok, sc = speaker.is_user(base64.b64decode(b64), self.voice_threshold)
+            except Exception:
+                ok, sc = True, None
+            if not ok:
+                self.log(f"(autre voix ignorée, ressemblance {sc:.2f})")
+                return ""
         if self.stt_engine == "whisper" and b64:
             try:
                 text = stt.transcribe(base64.b64decode(b64), self.lang, self.stt_model, HINTS)

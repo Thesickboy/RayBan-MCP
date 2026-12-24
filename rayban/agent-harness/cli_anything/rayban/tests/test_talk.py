@@ -345,3 +345,38 @@ def test_wake_on_pc_uses_apple_wake_and_whisper_text(monkeypatch):
     io = talk_core.GlassesIO(c, "fr-FR", stt_spec="whisper")
     assert io._wake_on_pc() == "Claude, Combien de farine pour quatre ?"
     assert c.played == 1  # le bip
+
+
+def test_voice_check_ignores_other_voices(monkeypatch):
+    from cli_anything.rayban.core import speaker, stt, talk as talk_core
+    monkeypatch.setattr(speaker, "available", lambda: True)
+    monkeypatch.setattr(speaker, "enrolled", lambda: True)
+    monkeypatch.setattr(stt, "transcribe", lambda *a: "Claude, quelle heure ?")
+    logs = []
+    io = talk_core.GlassesIO(object(), "fr-FR", stt_spec="whisper", voice_check=True, log=logs.append)
+    assert io.wants_audio
+    monkeypatch.setattr(speaker, "is_user", lambda wav, th: (False, 0.12))
+    assert io._text({"transcript": "Claude, quelle heure ?", "audio_wav_b64": "UklGRg=="}) == ""
+    assert logs and "0.12" in logs[0]
+    monkeypatch.setattr(speaker, "is_user", lambda wav, th: (True, 0.71))
+    assert io._text({"transcript": "x", "audio_wav_b64": "UklGRg=="}) == "Claude, quelle heure ?"
+
+
+def test_voice_check_off_without_voiceprint(monkeypatch):
+    from cli_anything.rayban.core import speaker, talk as talk_core
+    monkeypatch.setattr(speaker, "enrolled", lambda: False)
+    io = talk_core.GlassesIO(object(), "fr-FR", voice_check=True)
+    assert io.voice_check is False and not io.wants_audio
+
+
+def test_speaker_enroll_and_score(tmp_path, monkeypatch):
+    import numpy as np
+    from cli_anything.rayban.core import speaker
+    monkeypatch.setattr(speaker, "PRINT", tmp_path / "vp.npy")
+    vecs = {b"a": np.array([1, 0, 0], np.float32), b"b": np.array([0.9, 0.1, 0], np.float32),
+            b"tv": np.array([0, 1, 0], np.float32)}
+    monkeypatch.setattr(speaker, "embed", lambda w: vecs[w] / np.linalg.norm(vecs[w]))
+    assert speaker.enroll([b"a", b"b"])["phrases"] == 2
+    assert speaker.is_user(b"a")[0] is True
+    assert speaker.is_user(b"tv")[0] is False
+    assert speaker.forget() is True and speaker.is_user(b"tv")[0] is True

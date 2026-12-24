@@ -397,6 +397,13 @@ confirms it heard you, and your request is transcribed on the computer by Whispe
 (`pip install faster-whisper`; NVIDIA GPU if available, otherwise CPU), which gets names and
 numbers right far more often. `config set --stt iphone` keeps the iPhone transcription instead.
 
+**Only your voice.** `pip install sherpa-onnx`, then `cli-anything-rayban voice enroll` (say four
+sentences in the glasses): talk then ignores sentences spoken by someone else, a TV or a video.
+Everything stays on the computer. `config set --voice-threshold 0.55` is stricter,
+`voice forget` deletes the voiceprint. In the app, "Micro: Glasses (like Meta)" listens through the
+glasses' mic, which mostly hears you (music keeps playing, in call quality); "iPhone" keeps
+high-quality music.
+
 **Music while talking.** Opening the glasses' microphone switches Bluetooth to "call" mode, which cuts
 or degrades music. `config set --sleep-mic phone` (or `talk --sleep-mic phone`) listens for the wake
 word with the iPhone microphone while the conversation is asleep, so music stays in high quality; keep

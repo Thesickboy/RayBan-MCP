@@ -14,6 +14,7 @@ setup(
         "mcp": ["mcp>=2.0"],
         "voice": ["piper-tts>=1.3"],  # GPL-3.0, facultatif : voix fabriquée sur le PC
         "stt": ["faster-whisper>=1.0"],  # MIT, facultatif : transcription Whisper sur le PC
+        "speaker": ["sherpa-onnx>=1.10", "numpy"],  # Apache-2.0, facultatif : reconnaître ta voix
         "test": ["pytest>=7", "pillow>=10"],
     },
     entry_points={

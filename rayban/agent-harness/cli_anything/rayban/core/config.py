@@ -29,6 +29,8 @@ DEFAULTS = {
     "voice_effect": "jarvis",  # jarvis ou none (voix du PC seulement)
     "stt": "",  # transcription : whisper[:modèle] (défaut si installé) ou iphone
     "sleep_mic": "glasses",  # micro en veille : glasses, ou phone (la musique n'est pas coupée)
+    "voice_check": "off",  # on : ignorer les phrases qui ne sont pas de la voix enregistrée
+    "voice_threshold": "0.45",  # ressemblance minimale (0 à 1) avec la voix enregistrée
 }
 KEYS = tuple(DEFAULTS)
 ACCESS = ("web", "pc")
@@ -39,7 +41,8 @@ ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
        "claude_access": "RAYBAN_CLAUDE_ACCESS", "claude_dirs": "RAYBAN_CLAUDE_DIRS",
        "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS",
        "voice": "RAYBAN_VOICE", "voice_effect": "RAYBAN_VOICE_EFFECT",
-       "sleep_mic": "RAYBAN_SLEEP_MIC", "stt": "RAYBAN_STT"}
+       "sleep_mic": "RAYBAN_SLEEP_MIC", "stt": "RAYBAN_STT",
+       "voice_check": "RAYBAN_VOICE_CHECK", "voice_threshold": "RAYBAN_VOICE_THRESHOLD"}
 
 
 def dirs(cfg: dict) -> list[str]:

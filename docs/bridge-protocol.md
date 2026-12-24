@@ -132,7 +132,11 @@ dans le délai : `{"woke": false, …}`. L'audio contient les 2,5 s d'avant le m
 écoute la phrase suivante par le même micro, et `/v1/say` / `/v1/play` n'arrêtent pas le micro
 (il est mis en sourdine pendant que les lunettes parlent). Erreur `app_in_background` si l'écoute
 a été arrêtée (appel, Siri) : rouvrir l'app la relance. `/v1/status` : `can_wake`,
-`wake_listening`.
+`wake_listening`, `wake_mic` (choix : `glasses` ou `phone`), `wake_input` (micro réellement utilisé).
+
+`POST /v1/wake_mic {"mic": "glasses"|"phone"}` change le micro de l'écoute continue. `glasses`
+(défaut) : micro des lunettes, le Bluetooth reste en mode appel (la musique continue en qualité
+« appel ») ; `phone` : micro de l'iPhone, musique en haute qualité.
 
 ### `POST /v1/say`
 Corps : `{"text": "Bonjour", "lang": "fr-FR", "rate": 0.5}`.

@@ -269,6 +269,13 @@ PC par Whisper (`pip install faster-whisper` ; carte NVIDIA si elle est là, sin
 plus fiable pour les noms et les nombres. `config set --stt iphone` garde la transcription de
 l'iPhone.
 
+**Seulement ta voix.** `pip install sherpa-onnx`, puis `cli-anything-rayban voice enroll` (dis
+quatre phrases dans les lunettes) : talk ignore ensuite les phrases dites par quelqu'un d'autre, une
+télé ou une vidéo. Tout reste sur le PC. `config set --voice-threshold 0.55` est plus strict,
+`voice forget` efface l'empreinte. Dans l'app, « Micro : Lunettes (comme Meta) » écoute par le micro
+des lunettes, qui entend surtout toi (la musique continue, en qualité « appel ») ; « iPhone » garde
+la musique en haute qualité.
+
 **Musique pendant la conversation.** Ouvrir le micro des lunettes fait passer le Bluetooth en mode
 « appel » : la musique se coupe ou perd en qualité. `config set --sleep-mic phone` (ou
 `talk --sleep-mic phone`) écoute le mot de réveil avec le micro de l'iPhone pendant la veille : la
