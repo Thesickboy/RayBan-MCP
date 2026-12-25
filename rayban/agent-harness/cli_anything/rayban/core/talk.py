@@ -115,6 +115,7 @@ class GlassesIO:
         self.client, self.lang, self.source, self.sleep_mic = client, lang, source, sleep_mic
         self.voice_check = voice_check and speaker.available() and speaker.enrolled()
         self.voice_threshold = voice_threshold
+        self.sleep_mic_wake = "glasses"  # micro de l'écoute continue hors mode film
         self.log = log or (lambda msg: None)
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
         self.wake_timeout_s = wake_timeout_s
@@ -207,6 +208,30 @@ class GlassesIO:
                                      self.wait_s, "auto", HINTS, False, keep_audio=True)
         more = self._text(follow).strip()
         return f"{name}, {rest} {more}".strip(" ,") if (rest or more) else name
+
+    FILM_MAX_S = 15 * 60  # le micro des lunettes revient seul après ce délai
+
+    def film(self, on: bool) -> bool:
+        """Mode film : rend le micro et la caméra des lunettes à Meta (vidéos, « Hey Meta »).
+
+        L'écoute continue passe par le micro de l'iPhone pendant ce temps ; elle revient sur
+        les lunettes avec « Claude, j'ai fini de filmer » ou toute seule au bout de 15 min.
+        """
+        timer = getattr(self, "_film_timer", None)
+        if timer:
+            timer.cancel()
+            self._film_timer = None
+        try:
+            if on:
+                self.client.post_json("/glasses/release", {}, timeout=15)
+            self.client.post_json("/wake_mic", {"mic": "phone" if on else self.sleep_mic_wake}, timeout=20)
+        except BridgeError:
+            return False
+        if on:
+            self._film_timer = threading.Timer(self.FILM_MAX_S, self.film, args=(False,))
+            self._film_timer.daemon = True
+            self._film_timer.start()
+        return True
 
     def beep(self, kind: str = "wake") -> None:
         """Petit son dans les lunettes (n'arrête pas le micro)."""
@@ -398,6 +423,15 @@ class Conversation:
         if it.command == "reset":
             self.brains[self.current].reset()
             self.say("C'est oublié, on repart de zéro.")
+        elif it.command in ("film", "film_done"):
+            filming = it.command == "film"
+            done = getattr(self.io, "film", lambda on: False)(filming)
+            if not done:
+                self.say("Je n'arrive pas à changer de micro.")
+            elif filming:
+                self.say("Les lunettes sont libres, tu peux filmer. Dis « Claude, j'ai fini de filmer ».")
+            else:
+                self.say("Je t'écoute de nouveau par les lunettes.")
         elif it.command == "repeat":
             self.say(self.last_answer or "Je n'ai encore rien dit.", "answer")
         elif it.command == "switch":

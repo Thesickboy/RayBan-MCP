@@ -30,6 +30,10 @@ _COMMANDS = {
              "bye", "goodbye", "that s all", "stop listening"},
     "reset": {"nouvelle conversation", "oublie tout", "on repart a zero", "repars a zero",
               "new conversation", "forget everything"},
+    "film": {"je filme", "je vais filmer", "mode video", "mode film", "je fais une video",
+             "libere les lunettes", "libere le micro", "pause micro", "je prends une video"},
+    "film_done": {"j ai fini de filmer", "c est bon j ai fini", "fin de la video", "reprends le micro",
+                  "reprends les lunettes", "j ai fini la video"},
     "repeat": {"repete", "repete s il te plait", "tu peux repeter", "redis", "redis le",
                "repeat", "say that again"},
 }

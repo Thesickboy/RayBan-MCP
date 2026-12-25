@@ -42,6 +42,11 @@ final class GlassesController {
   @ObservationIgnored private let wearables: WearablesInterface
   @ObservationIgnored private let selector: AutoDeviceSelector
   @ObservationIgnored private var session: DeviceSession?
+  /// Libère les lunettes un moment après la dernière photo / le dernier flux : tant qu'une
+  /// session de l'app est ouverte, les lunettes peuvent refuser leurs propres vidéos (bouton,
+  /// « Hey Meta »).
+  @ObservationIgnored private var releaseTask: Task<Void, Never>?
+  static let releaseAfter: TimeInterval = 15
   @ObservationIgnored private var camera: MWDATCamera.Camera?
   @ObservationIgnored private let sessionTokens = ListenerTokenBag()
   @ObservationIgnored private let streamTokens = ListenerTokenBag()
@@ -150,6 +155,8 @@ final class GlassesController {
 
   func ensureSession() async throws {
     guard isRegistered else { throw BridgeFailure.notRegistered }
+    releaseTask?.cancel()
+    releaseTask = nil
     if let s = session, s.state == .started { return }
     if let s = session, s.state == .paused {
       s.resume()
@@ -253,6 +260,38 @@ final class GlassesController {
     streamState = .stopped
     frames.clear()
     previewImage = nil
+    scheduleRelease()
+  }
+
+  /// Ferme la session des lunettes si rien ne s'en sert pendant `releaseAfter` secondes.
+  func scheduleRelease(after delay: TimeInterval = GlassesController.releaseAfter) {
+    releaseTask?.cancel()
+    releaseTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.camera == nil else { return }
+      self.releaseSession()
+    }
+  }
+
+  /// Rend les lunettes à Meta (vidéos, photos, « Hey Meta »). Rouverte au prochain besoin.
+  func releaseSession() {
+    releaseTask?.cancel()
+    releaseTask = nil
+    guard let s = session else { return }
+    if camera != nil { stopStreamOnly() }
+    sessionTokens.clear()
+    s.stop()
+    session = nil
+    sessionState = .stopped
+    log("lunettes libérées (vidéos Meta possibles)")
+  }
+
+  private func stopStreamOnly() {
+    camera?.stop()
+    camera = nil
+    streamTokens.clear()
+    streamState = .stopped
+    frames.clear()
   }
 
   private func updatePreview(_ image: UIImage) {

@@ -411,3 +411,25 @@ def test_thinking_tones_while_brain_works():
     assert io.said[-1] == "Réponse."
     for kind in talk_core.TONES:
         assert talk_core.cue_wav(kind)[:4] == b"RIFF"
+
+
+def test_film_mode_frees_glasses_and_comes_back():
+    from cli_anything.rayban.core import intent, talk as talk_core
+    assert intent.parse("Claude, je filme").command == "film"
+    assert intent.parse("Claude, j'ai fini de filmer").command == "film_done"
+
+    class Client:
+        def __init__(self):
+            self.posts = []
+
+        def post_json(self, path, body, timeout=None):
+            self.posts.append((path, body))
+            return {}
+
+    c = Client()
+    io = talk_core.GlassesIO(c, "fr-FR")
+    assert io.film(True)
+    assert c.posts == [("/glasses/release", {}), ("/wake_mic", {"mic": "phone"})]
+    assert io._film_timer is not None
+    assert io.film(False)
+    assert c.posts[-1] == ("/wake_mic", {"mic": "glasses"}) and io._film_timer is None

@@ -76,6 +76,11 @@ struct ContentView: View {
             Text("Lunettes (comme Meta)").tag("glasses")
             Text("iPhone (musique HD)").tag("phone")
           }
+          Button("Filmer avec Meta (libérer les lunettes)") {
+            model.glasses.releaseSession()
+            model.audio.setWakeMic("phone")
+            wakeTick += 1
+          }
           LabeledContent("État", value: wakeTick >= 0 && model.audio.wake.running
                          ? "micro \(model.audio.wakeInput == "glasses" ? "des lunettes" : "de l'iPhone") ouvert" : "arrêtée")
           Text("Le micro reste ouvert : la musique n'est plus coupée (en qualité « appel » avec le "

@@ -182,6 +182,9 @@ final class BridgeModel {
                                     "sample_rate": 16000]
         if r.woke && (body["include_audio"] as? Bool ?? true) { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
         return .json(200, reply)
+      case ("POST", "/v1/glasses/release"):
+        glasses.releaseSession()
+        return .json(200, ["released": true])
       case ("POST", "/v1/wake_mic"):
         let mic = body["mic"] as? String ?? ""
         guard ["glasses", "phone"].contains(mic) else { throw BridgeFailure.badRequest("mic : glasses ou phone") }
