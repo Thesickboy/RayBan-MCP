@@ -370,7 +370,7 @@ def test_voice_check_off_without_voiceprint(monkeypatch):
 
 
 def test_speaker_enroll_and_score(tmp_path, monkeypatch):
-    import numpy as np
+    np = pytest.importorskip("numpy")
     from cli_anything.rayban.core import speaker
     monkeypatch.setattr(speaker, "PRINT", tmp_path / "vp.npy")
     vecs = {b"a": np.array([1, 0, 0], np.float32), b"b": np.array([0.9, 0.1, 0], np.float32),
