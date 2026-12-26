@@ -26,6 +26,7 @@ DEFAULTS = {
     "claude_dirs": "",  # dossiers lisibles en mode pc, séparés par « ; » (vide = dossier perso)
     "notify_min_seconds": "60",  # durée minimale d'un travail pour annoncer sa fin
     "voice": "iphone",  # iphone, ou piper:<voix> (voix fabriquée sur le PC)
+    "voice_start": "",  # commande qui lance le serveur de voix (voice = server:…) avec talk
     "voice_effect": "jarvis",  # jarvis ou none (voix du PC seulement)
     "stt": "",  # transcription : whisper[:modèle] (défaut si installé) ou iphone
     "sleep_mic": "glasses",  # micro en veille : glasses, ou phone (la musique n'est pas coupée)
@@ -40,7 +41,7 @@ ENV = {"url": "RAYBAN_BRIDGE_URL", "token": "RAYBAN_BRIDGE_TOKEN",
        "ollama_model": "RAYBAN_OLLAMA_MODEL", "ollama_url": "RAYBAN_OLLAMA_URL",
        "claude_access": "RAYBAN_CLAUDE_ACCESS", "claude_dirs": "RAYBAN_CLAUDE_DIRS",
        "notify_min_seconds": "RAYBAN_NOTIFY_MIN_SECONDS",
-       "voice": "RAYBAN_VOICE", "voice_effect": "RAYBAN_VOICE_EFFECT",
+       "voice": "RAYBAN_VOICE", "voice_start": "RAYBAN_VOICE_START", "voice_effect": "RAYBAN_VOICE_EFFECT",
        "sleep_mic": "RAYBAN_SLEEP_MIC", "stt": "RAYBAN_STT",
        "voice_check": "RAYBAN_VOICE_CHECK", "voice_threshold": "RAYBAN_VOICE_THRESHOLD"}
 

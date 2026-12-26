@@ -118,7 +118,10 @@ def glasses_say(text: str, lang: str | None = None, rate: float = 0.5) -> str:
     vocale de l'iPhone). Répond une fois la phrase finie. Reste bref."""
     client, cfg = _client()
     res = _call(lambda: audio_core.say(client, text, lang or cfg["lang"], rate))
-    return (f"Dit en {res.get('duration_s')} s (sortie audio : {res.get('audio_route')}).")
+    said = f"Dit en {res.get('duration_s')} s (sortie audio : {res.get('audio_route')})."
+    if res.get("voice_fallback"):
+        said += f" Attention, voix générique de l'iPhone : {res['voice_fallback']}."
+    return said
 
 
 @mcp.tool(structured_output=False)

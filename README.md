@@ -383,13 +383,21 @@ imitates a 5 to 15 s reference recording that you have the right to use. Install
 virtual environment (it pins `transformers==5.15.1`), see the header of the script, then:
 
 ```bash
-python tools/qwen_voice_server.py --ref my-voice.wav --ref-text "Exact words said in my-voice.wav." --port 8791
-cli-anything-rayban config set --voice server:http://127.0.0.1:8791 --voice-effect none
+python tools/qwen_voice_server.py --ref my-voice.wav --ref-text "Exact words said in my-voice.wav." --port 8795
+cli-anything-rayban config set --voice server:http://127.0.0.1:8795 --voice-effect none
 ```
 
 The first sentence after start-up takes about 15 s; after that the small 0.6B model speaks faster than
 real time on a GTX 1080 Ti (about 1 s before the first word). Answers are split into sentences and the
 next one is generated while the current one plays. The server only listens on `127.0.0.1`.
+
+**Voice started for you.** `config set --voice-start "<server launch command>"`: `talk` starts the
+cloned voice and stops it at the end. If it cannot start (GPU full, port taken), it says why instead
+of silently falling back to the iPhone voice.
+
+**When is the microphone open?** Only during a conversation: it opens when `talk` runs and the app
+is on screen, and closes at the end (3 minutes later at most). The app's "Autoriser le micro" switch
+turns it off for good.
 
 **Wake word and transcription.** With a recent app, the iPhone microphone stays open all the time
 in a single audio setup (music is never cut), the word "Claude" is spotted on the iPhone, a beep

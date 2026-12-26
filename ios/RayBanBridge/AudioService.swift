@@ -24,14 +24,22 @@ final class AudioService: NSObject {
   private var speaking = false
   var log: (String) -> Void = { _ in }
 
-  /// Écoute continue (mot de réveil) : voir WakeListener. Activée par défaut.
+  /// Micro ouvert pendant une conversation : voir WakeListener.
+  ///
+  /// Règle : le micro ne s'ouvre que si une conversation tourne sur le PC, et se referme
+  /// tout seul quand le PC ne demande plus rien (`micIdleLimit`). L'interrupteur de l'app
+  /// (`micAllowed`) l'emporte toujours : coupé, aucune demande du PC ne rouvre le micro.
   let wake = WakeListener()
-  var wakeEnabled: Bool {
-    get { UserDefaults.standard.object(forKey: "wakeEnabled") as? Bool ?? true }
-    set { UserDefaults.standard.set(newValue, forKey: "wakeEnabled") }
+  var micAllowed: Bool {
+    get { UserDefaults.standard.object(forKey: "micAllowed") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "micAllowed") }
   }
-  /// Une seule configuration pendant l'écoute continue : lecture + micro de l'iPhone,
-  /// sortie Bluetooth haute qualité, mélangée à la musique.
+  static let micIdleLimit: TimeInterval = 180
+  private var lastDemand = Date.distantPast
+  private var monitor: Task<Void, Never>?
+  private var recovery: Task<Void, Never>?
+  private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+  private var activeRecorder: AVAudioRecorder?
   /// Micro de l'écoute continue : "glasses" (défaut, comme Meta : collé à la bouche, entend
   /// surtout l'utilisateur ; le Bluetooth reste en mode appel, la musique continue en qualité
   /// « appel ») ou "phone" (micro de l'iPhone, musique en haute qualité).
@@ -45,19 +53,121 @@ final class AudioService: NSObject {
                          : [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
   }
 
-  /// Change de micro : l'écoute est relancée (au premier plan si iOS l'exige).
+  /// Change de micro. Micro fermé : seulement retenu, rien ne s'ouvre.
   func setWakeMic(_ mic: String) {
-    guard mic != wakeMic || !wake.running else { return }
+    guard mic != wakeMic else { return }
     wakeMic = mic
-    if wake.running { wake.stop() }
-    startWake()
+    guard wake.running else { return }
+    wake.stop()
+    openMic()
+  }
+
+  /// Interrupteur de l'app : coupe le micro et refuse les demandes du PC, ou les accepte de nouveau.
+  func setMicAllowed(_ on: Bool) {
+    micAllowed = on
+    if !on { closeMic("coupé dans l'app") }
+  }
+
+  /// Ferme le micro et revient à la lecture seule (l'app reste joignable en arrière-plan).
+  func closeMic(_ reason: String) {
+    lastDemand = .distantPast  // conversation finie : une interruption ne doit pas rouvrir le micro
+    let wasOpen = wake.running || wake.lost
+    wake.stop(error: micAllowed ? .micClosed : .micOff)
+    activeRecorder?.stop()
+    wakeInput = "none"
+    if busy && !wasOpen { return }  // une écoute ponctuelle finit seule et remet la lecture seule
+    startBackgroundAudio()
+    if wasOpen { log("micro : fermé (\(reason))") }
+  }
+
+  /// Une conversation demande le micro : l'ouvrir si besoin. iOS ne le permet qu'app à l'écran.
+  private func demandMic() throws {
+    guard micAllowed else { throw BridgeFailure.micOff }
+    lastDemand = Date()
+    if wake.running { return }
+    guard UIApplication.shared.applicationState == .active else { throw BridgeFailure.micClosed }
+    openMic()
+    guard wake.running else {
+      throw BridgeFailure(status: 500, code: "internal", message: "Micro impossible à ouvrir (voir le journal de l'app).")
+    }
+  }
+
+  /// Toutes les 15 s : refermer un micro oublié, et vérifier que le son de fond tourne
+  /// (sans lui, iOS met l'app en pause et le PC ne la joint plus).
+  private func startMonitor() {
+    guard monitor == nil else { return }
+    monitor = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard let self else { return }
+        if self.wake.running, Date().timeIntervalSince(self.lastDemand) > Self.micIdleLimit {
+          self.closeMic("plus de conversation sur le PC")
+        }
+        self.keepAwake("vérification")
+      }
+    }
+  }
+
+  /// Relance le son de fond s'il s'est arrêté. Vrai si l'app est à l'abri d'une mise en pause.
+  @discardableResult
+  func keepAwake(_ reason: String) -> Bool {
+    if wake.lost {
+      resumeBackgroundAudio(reason: reason)
+      return backgroundHealthy
+    }
+    if keepAlive?.isPlaying == true { return true }
+    if wake.running {
+      _ = keepAlive?.play()
+      return true
+    }
+    // Une écoute ou une phrase est en cours : ne pas toucher à l'audio, mais rien ne prouve
+    // qu'il tourne encore ; `recover` doit continuer à surveiller.
+    if busy || speaking { return false }
+    log("audio de fond : relance (\(reason))")
+    startBackgroundAudio()
+    return backgroundHealthy
+  }
+
+  /// Appel, Siri, lunettes éteintes… : iOS vient de couper l'audio. On demande un peu de temps
+  /// à iOS et on réessaie, sinon l'app est mise en pause et devient injoignable.
+  private func recover(_ reason: String) {
+    recovery?.cancel()
+    recovery = Task { @MainActor [weak self] in
+      self?.beginGrace()
+      for _ in 0..<12 {
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard let self, !Task.isCancelled else { return }
+        if self.keepAwake(reason) { break }
+      }
+      self?.endGrace()
+    }
+  }
+
+  private func beginGrace() {
+    guard backgroundTask == .invalid else { return }
+    backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "audio") { [weak self] in
+      Task { @MainActor in self?.endGrace() }
+    }
+  }
+
+  private func endGrace() {
+    guard backgroundTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(backgroundTask)
+    backgroundTask = .invalid
   }
 
   override init() {
     super.init()
     synthesizer.delegate = self
+    // Un appel qui sonne (sans décrocher) ne coupe plus l'audio de l'app.
+    try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(true)
     wake.playCue = { [weak self] in await self?.playCue() }
     wake.log = { [weak self] line in self?.log(line) }
+    wake.onLost = { [weak self] in
+      self?.wakeInput = "none"
+      self?.startBackgroundAudio()
+      self?.recover("micro fermé par iOS")
+    }
     let center = NotificationCenter.default
     center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
       [weak self] note in
@@ -68,15 +178,24 @@ final class AudioService: NSObject {
           // signalée : on le note pour que la réouverture de l'app relance l'audio.
           self?.backgroundAudio = false
           self?.log("audio : interrompu par iOS")
+          self?.recover("après interruption")
         } else {
           self?.resumeBackgroundAudio(reason: "fin d'interruption")
         }
       }
     }
+    // Lunettes éteintes ou hors de portée : iOS peut arrêter le son de fond avec elles.
+    center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) {
+      [weak self] note in
+      let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+      guard raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+      Task { @MainActor in self?.recover("sortie audio débranchée") }
+    }
     center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
                        queue: .main) { [weak self] _ in
       Task { @MainActor in
         self?.keepAlive = nil
+        self?.wake.stop()
         self?.resumeBackgroundAudio(reason: "services audio relancés")
       }
     }
@@ -84,13 +203,8 @@ final class AudioService: NSObject {
 
   // MARK: - Arrière-plan
 
-  /// Écoute continue : à lancer app au premier plan. Sinon, ancien mode (son silencieux seul).
-  func startWake() {
-    guard wakeEnabled, AVAudioApplication.shared.recordPermission == .granted,
-          SFSpeechRecognizer.authorizationStatus() == .authorized else {
-      startBackgroundAudio()
-      return
-    }
+  /// Ouvre le micro pour une conversation (app à l'écran). En cas d'échec : lecture seule.
+  private func openMic() {
     do {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playAndRecord, mode: .default, options: wakeOptions)
@@ -110,21 +224,27 @@ final class AudioService: NSObject {
       _ = keepAlive?.play()
       try wake.start()
       backgroundAudio = true
-      log("écoute continue : active (micro \(wakeInput == "glasses" ? "des lunettes" : "de l'iPhone"))")
+      log("micro \(wakeInput == "glasses" ? "des lunettes" : "de l'iPhone") : ouvert")
     } catch {
-      log("écoute continue impossible : \(error.localizedDescription)")
+      log("micro impossible à ouvrir : \(error.localizedDescription)")
+      wake.stop()
+      wakeInput = "none"
       startBackgroundAudio()
     }
   }
 
   /// À appeler au démarrage, app au premier plan (seul moment où l'activation est permise).
   func startBackgroundAudio() {
+    startMonitor()
+    let before = backgroundAudio
     do {
       try idleCategory()
       try AVAudioSession.sharedInstance().setActive(true)
       if keepAlive == nil { keepAlive = try Self.silentPlayer() }
       backgroundAudio = keepAlive?.play() ?? false
-      log(backgroundAudio ? "audio en arrière-plan : actif" : "audio en arrière-plan : échec")
+      if backgroundAudio != before || !backgroundAudio {
+        log(backgroundAudio ? "audio en arrière-plan : actif" : "audio en arrière-plan : échec")
+      }
     } catch {
       backgroundAudio = false
       log("audio en arrière-plan impossible : \(error.localizedDescription)")
@@ -133,14 +253,23 @@ final class AudioService: NSObject {
 
   /// Vrai seulement si le son silencieux tourne vraiment (sinon iOS suspendra l'app).
   var backgroundHealthy: Bool {
-    if wakeEnabled && wake.running { return true }
+    if wake.running { return true }
     return backgroundAudio && keepAlive?.isPlaying == true
   }
 
   private func resumeBackgroundAudio(reason: String) {
     guard keepAlive != nil || backgroundAudio else { return }
     log("audio : reprise (\(reason))")
-    if wakeEnabled { startWake() } else { startBackgroundAudio() }
+    // iOS arrête aussi le moteur du micro pendant une interruption : le rouvrir si une
+    // conversation est en cours, sinon revenir à la lecture seule.
+    if micAllowed, Date().timeIntervalSince(lastDemand) < Self.micIdleLimit, !wake.running {
+      wake.stop()
+      openMic()
+    } else if !wake.running {
+      startBackgroundAudio()
+    } else {
+      _ = keepAlive?.play()
+    }
   }
 
   /// Mode veille : lecture seule, mélangée aux autres apps (musique, appels non coupés).
@@ -157,7 +286,7 @@ final class AudioService: NSObject {
       try? idleCategory()
       if keepAlive?.isPlaying == false { _ = keepAlive?.play() }
     } else {
-      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+      startBackgroundAudio()  // jamais couper la session : iOS mettrait l'app en pause
     }
   }
 
@@ -263,19 +392,29 @@ final class AudioService: NSObject {
   }
 
   func listen(seconds: Double, lang: String, transcribe: Bool, source: String,
-              phrase: PhraseOptions? = nil, cue: Bool = false, hints: [String] = []) async throws -> ListenResult {
+              phrase: PhraseOptions? = nil, cue: Bool = false, hints: [String] = [],
+              audioWanted: Bool = true) async throws -> ListenResult {
     guard AVAudioApplication.shared.recordPermission == .granted else {
       throw BridgeFailure.micPermission
     }
+    guard micAllowed else { throw BridgeFailure.micOff }
     try await acquire(waitUpTo: 3)
     defer { busy = false }
+    guard micAllowed else { throw BridgeFailure.micOff }  // coupé pendant l'attente
 
+    // `phrase` = conversation : micro gardé ouvert entre deux phrases (la musique n'est pas
+    // hachée). Une écoute ponctuelle, elle, ouvre et referme le micro.
+    if phrase != nil { try demandMic() }
     if wake.running {
+      lastDemand = Date()
       // Micro déjà ouvert : on écoute la phrase suivante sans rien basculer.
       let r = try await wake.next(requireWake: false, words: [], lang: lang, hints: hints,
                                   silence: phrase?.silence ?? 1.2, wait: phrase?.wait ?? seconds,
-                                  maxSpeech: seconds, timeout: seconds, cue: cue)
-      return ListenResult(wav: r.wav, transcript: r.transcript, source: "phone", seconds: r.seconds,
+                                  maxSpeech: seconds, timeout: seconds, cue: cue,
+                                  audioWanted: audioWanted)
+      lastDemand = Date()
+      return ListenResult(wav: r.wav, transcript: r.transcript,
+                          source: wakeInput == "glasses" ? "bluetooth" : "phone", seconds: r.seconds,
                           speech: r.speech)
     }
 
@@ -327,9 +466,11 @@ final class AudioService: NSObject {
       AVLinearPCMIsBigEndianKey: false,
     ]
     if cue { await playCue() }
+    guard micAllowed else { throw BridgeFailure.micOff }
     let recorder = try AVAudioRecorder(url: url, settings: settings)
     recorder.isMeteringEnabled = phrase != nil
-    defer { recorder.stop() }
+    activeRecorder = recorder
+    defer { recorder.stop(); activeRecorder = nil }
     guard recorder.record() else {
       throw BridgeFailure(status: 500, code: "internal", message: "L'enregistrement n'a pas démarré.")
     }
@@ -363,16 +504,9 @@ final class AudioService: NSObject {
   func waitForWake(words: [String], lang: String, hints: [String], silence: Double, wait: Double,
                    maxSpeech: Double, timeout: Double, cue: Bool) async throws -> WakeListener.Result {
     guard AVAudioApplication.shared.recordPermission == .granted else { throw BridgeFailure.micPermission }
-    if !wake.running {
-      guard UIApplication.shared.applicationState == .active else {
-        throw BridgeFailure(status: 409, code: "app_in_background",
-                            message: "Écoute continue arrêtée (appel, Siri…) : rouvre l'app RayBan Bridge.")
-      }
-      startWake()
-      guard wake.running else { throw BridgeFailure.badRequest("écoute continue impossible (voir le journal de l'app)") }
-    }
     try await acquire(waitUpTo: 3)
     defer { busy = false }
+    try demandMic()
     return try await wake.next(requireWake: true, words: words, lang: lang, hints: hints, silence: silence,
                                wait: wait, maxSpeech: maxSpeech, timeout: timeout, cue: cue)
   }
@@ -458,6 +592,7 @@ final class AudioService: NSObject {
 
   func say(text: String, lang: String, rate: Float) async throws -> (duration: Double, route: String) {
     if wake.running {
+      lastDemand = Date()  // Claude parle ou réfléchit : la conversation continue
       try await acquireSpeaking()
       defer { speaking = false }
       wake.mute()
@@ -484,8 +619,17 @@ final class AudioService: NSObject {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
       speechWaiter?.resume()
       speechWaiter = cont
-      currentUtterance = ObjectIdentifier(utterance)
+      let id = ObjectIdentifier(utterance)
+      currentUtterance = id
       synthesizer.speak(utterance)
+      // Audio coupé par iOS en pleine phrase : la fin n'est jamais signalée. On n'attend pas plus.
+      let limit = 10 + Double(text.count) / 6
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+        guard let self, self.currentUtterance == id else { return }
+        self.synthesizer.stopSpeaking(at: .immediate)
+        self.speechEnded(id)
+      }
     }
     return Date().timeIntervalSince(start)
   }
@@ -505,6 +649,7 @@ extension AudioService {
   /// Joue un fichier audio (WAV, MP3, M4A…) envoyé par le PC, dans les lunettes.
   func play(_ data: Data) async throws -> (duration: Double, route: String) {
     if wake.running {
+      lastDemand = Date()  // Claude parle ou réfléchit : la conversation continue
       try await acquireSpeaking()
       defer { speaking = false }
       wake.mute()

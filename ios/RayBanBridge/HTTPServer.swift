@@ -103,6 +103,7 @@ final class HTTPServer: @unchecked Sendable {
         // l'écoute au lieu de rester sourd jusqu'au redémarrage de l'app.
         self?.onStateChange?("échec : \(error.localizedDescription), nouvel essai")
         self?.queue.asyncAfter(deadline: .now() + 1) { self?.restart() }
+      case .waiting(let error): self?.onStateChange?("en attente du réseau (\(error.localizedDescription))")
       case .cancelled: self?.onStateChange?("arrêté")
       default: break
       }
@@ -125,9 +126,34 @@ final class HTTPServer: @unchecked Sendable {
     queue.async { [weak self] in
       guard let self, self.wanted else { return }
       switch self.listener?.state {
-      case .some(.failed), .some(.cancelled), .none: self.restart()
-      default: break
+      case .some(.failed), .some(.cancelled), .some(.waiting), .none: self.restart()
+      default: self.selfTest()
       }
+    }
+  }
+
+  /// L'écoute se dit « prête » mais répond-elle ? Après une mise en pause ou un changement de
+  /// réseau, iOS peut avoir repris le port sans prévenir. On s'appelle soi-même.
+  private func selfTest() {
+    guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+    let probe = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
+    let answered = Flag()
+    probe.stateUpdateHandler = { state in
+      if case .ready = state {
+        probe.send(content: Data("GET /v1/ping HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8),
+                   completion: .contentProcessed { _ in })
+        probe.receive(minimumIncompleteLength: 1, maximumLength: 1024) { data, _, _, _ in
+          if let data, !data.isEmpty { answered.value = true }
+          probe.cancel()
+        }
+      }
+    }
+    probe.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+      probe.cancel()
+      guard let self, self.wanted, !answered.value else { return }
+      self.onStateChange?("ne répondait plus, relance")
+      self.restart()
     }
   }
 
@@ -186,6 +212,21 @@ final class HTTPServer: @unchecked Sendable {
 /// Drapeau lu et écrit sur la file du serveur uniquement.
 final class Flag: @unchecked Sendable {
   var value = false
+}
+
+/// Suit le réseau de l'iPhone (WiFi, 4G/5G, VPN).
+final class NetworkWatcher: @unchecked Sendable {
+  private let monitor = NWPathMonitor()
+  private let queue = DispatchQueue(label: "rayban.network")
+
+  /// `onChange(cellular, online)` à chaque changement de réseau.
+  func start(_ onChange: @escaping @Sendable (Bool, Bool) -> Void) {
+    monitor.pathUpdateHandler = { path in
+      onChange(!path.usesInterfaceType(.wifi) && path.usesInterfaceType(.cellular),
+               path.status == .satisfied)
+    }
+    monitor.start(queue: queue)
+  }
 }
 
 /// Adresse IPv4 WiFi (en0) de l'iPhone.

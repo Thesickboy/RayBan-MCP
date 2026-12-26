@@ -120,6 +120,11 @@ class GlassesIO:
         self.max_seconds, self.silence_s, self.wait_s = max_seconds, silence_s, wait_s
         self.wake_timeout_s = wake_timeout_s
         self._can_wake: bool | None = None
+        self._reviving: threading.Thread | None = None
+        self._told_fallback = False
+        self.mic_open = True
+        self.filming = False
+        self.on_film_timeout: Callable[[], None] = lambda: None
         try:
             self.stt_engine, self.stt_model = stt.parse(stt_spec)
         except stt.STTError:
@@ -209,6 +214,46 @@ class GlassesIO:
         more = self._text(follow).strip()
         return f"{name}, {rest} {more}".strip(" ,") if (rest or more) else name
 
+    def prepare_voice(self) -> str:
+        """Lance la voix choisie si elle est arrêtée. "" si tout va bien, sinon la raison."""
+        from cli_anything.rayban.core import config as config_core, voice, voice_server
+        cfg = config_core.resolve()
+        try:
+            engine, url = voice.parse(cfg.get("voice", "iphone"))
+            if engine == "server":
+                voice_server.ensure(url, cfg.get("voice_start") or "")
+            return ""
+        except voice.VoiceError as e:
+            return str(e)
+
+    def _revive_voice(self) -> None:
+        """La voix est tombée en pleine conversation : la relancer sans faire attendre."""
+        if self._reviving and self._reviving.is_alive():
+            return
+
+        def work() -> None:
+            if why := self.prepare_voice():
+                self.log(f"⚠ voix pas relancée : {why}")
+        self._reviving = threading.Thread(target=work, daemon=True)
+        self._reviving.start()
+
+    def close(self) -> None:
+        """Fin de conversation : le micro de l'iPhone se ferme, la voix lancée par nous aussi."""
+        timer = getattr(self, "_film_timer", None)
+        if timer:
+            timer.cancel()
+        try:
+            self.client.post_json("/mic/close", {}, timeout=8)
+        except Exception:  # noqa: BLE001 - app injoignable : elle le ferme seule après 3 min
+            pass
+        if self.filming:  # sinon l'app garderait le micro de l'iPhone pour la prochaine fois
+            try:
+                self.client.post_json("/wake_mic", {"mic": self.sleep_mic_wake}, timeout=8)
+            except Exception:  # noqa: BLE001
+                pass
+        from cli_anything.rayban.core import voice_server
+        voice_server.stop()
+
     FILM_MAX_S = 15 * 60  # le micro des lunettes revient seul après ce délai
 
     def film(self, on: bool) -> bool:
@@ -224,14 +269,22 @@ class GlassesIO:
         try:
             if on:
                 self.client.post_json("/glasses/release", {}, timeout=15)
-            self.client.post_json("/wake_mic", {"mic": "phone" if on else self.sleep_mic_wake}, timeout=20)
+            res = self.client.post_json("/wake_mic", {"mic": "phone" if on else self.sleep_mic_wake},
+                                        timeout=20)
+            # En arrière-plan, iOS peut refuser de rouvrir l'autre micro.
+            self.mic_open = bool(res.get("wake_listening", True))
+            self.filming = on
         except BridgeError:
             return False
         if on:
-            self._film_timer = threading.Timer(self.FILM_MAX_S, self.film, args=(False,))
+            self._film_timer = threading.Timer(self.FILM_MAX_S, self._film_over)
             self._film_timer.daemon = True
             self._film_timer.start()
         return True
+
+    def _film_over(self) -> None:
+        if not self.film(False) or not self.mic_open:
+            self.on_film_timeout()
 
     def beep(self, kind: str = "wake") -> None:
         """Petit son dans les lunettes (n'arrête pas le micro)."""
@@ -271,7 +324,15 @@ class GlassesIO:
 
     def say(self, text: str) -> None:
         for part in chunks(for_speech(text)):
-            audio.say(self.client, part, self.lang)
+            res = audio.say(self.client, part, self.lang)
+            why = res.get("voice_fallback") if isinstance(res, dict) else None
+            if why:
+                if not self._told_fallback:
+                    self.log(f"⚠ voix générique de l'iPhone : {why}")
+                self._told_fallback = True
+                self._revive_voice()
+            else:
+                self._told_fallback = False
 
 
 class KeyboardIO:
@@ -310,6 +371,8 @@ class Conversation:
         self.last_answer = ""
         self.turns = 0
         self.lock = threading.RLock()  # un seul à la fois sur le micro / haut-parleur
+        if hasattr(io, "on_film_timeout"):
+            io.on_film_timeout = lambda: self.say("Pour me reparler, ouvre l'application un instant.")
         for brain in brains.values():
             if hasattr(brain, "confirm"):
                 brain.confirm = self.confirm
@@ -428,6 +491,9 @@ class Conversation:
             done = getattr(self.io, "film", lambda on: False)(filming)
             if not done:
                 self.say("Je n'arrive pas à changer de micro.")
+            elif not getattr(self.io, "mic_open", True):
+                self.say(("Les lunettes sont libres, tu peux filmer. " if filming else "")
+                         + "Pour me reparler, ouvre l'application un instant.")
             elif filming:
                 self.say("Les lunettes sont libres, tu peux filmer. Dis « Claude, j'ai fini de filmer ».")
             else:
@@ -455,6 +521,7 @@ class Conversation:
 
     def _loop(self) -> dict:
         idle = failures = 0
+        told = ""  # dernière raison « micro fermé / coupé » déjà annoncée
         self.emit("ready", brain=self.current, awake=self.awake)
         self.warm()
         while True:
@@ -474,16 +541,18 @@ class Conversation:
                     if self.idle_exit and idle >= self.idle_exit:
                         break
                 failures = 0
+                told = ""
             except BridgeError as e:
-                if e.code == "app_in_background":
-                    # iOS refuse le micro tant que l'app n'est pas revenue à l'écran :
-                    # on attend sans abandonner (prévenir une fois suffit).
-                    if failures == 0:
+                if e.code in ("app_in_background", "mic_off"):
+                    # iOS refuse le micro tant que l'app n'est pas revenue à l'écran, ou
+                    # l'utilisateur l'a coupé : on attend sans insister (prévenir une fois suffit).
+                    if e.code != told:
                         self.emit("error", text=e.message, brain=self.current)
-                    failures = 1
+                    told = e.code
                     time.sleep(5)
                     continue
                 failures += 1
+                told = ""
                 # Coupure WiFi passagère : réessayer. Jeton faux, micro refusé… : arrêter.
                 if e.code not in ("unreachable", "timeout", "busy", "internal"):
                     raise

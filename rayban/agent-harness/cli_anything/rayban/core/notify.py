@@ -237,7 +237,9 @@ def deliver(text: str) -> str:
     from cli_anything.rayban.core import audio
     from cli_anything.rayban.utils.rayban_backend import BridgeClient
     cfg = config_core.resolve()
-    audio.say(BridgeClient(cfg["url"], cfg["token"], timeout=8), text, cfg["lang"])
+    res = audio.say(BridgeClient(cfg["url"], cfg["token"], timeout=8), text, cfg["lang"])
+    if isinstance(res, dict) and res.get("voice_fallback"):
+        log(f"voix générique de l'iPhone : {res['voice_fallback']}")
     return "glasses"
 
 

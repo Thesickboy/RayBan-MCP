@@ -3,12 +3,24 @@ import SwiftUI
 struct ContentView: View {
   @Bindable var model: BridgeModel
   @State private var micStatus = "?"
-  @State private var wakeTick = 0
+  @State private var micTick = 0
+
+  private var micState: String {
+    guard micTick >= 0 else { return "" }
+    if model.audio.wake.running {
+      return "ouvert (\(model.audio.wakeInput == "glasses" ? "lunettes" : "iPhone"))"
+    }
+    return model.audio.micAllowed ? "fermé" : "coupé"
+  }
 
   var body: some View {
     NavigationStack {
       List {
         Section("Adresse à donner au PC") {
+          LabeledContent("Réseau", value: model.networkText)
+          if let warning = model.networkWarning {
+            Text(warning).font(.footnote).foregroundStyle(.red)
+          }
           LabeledContent("URL", value: model.address)
             .textSelection(.enabled)
           LabeledContent("Tailscale", value: model.tailscaleAddress ?? "VPN Tailscale coupé")
@@ -18,13 +30,7 @@ struct ContentView: View {
             .textSelection(.enabled)
           Button("Copier la commande de configuration") {
             UIPasteboard.general.string =
-              "cli-anything-rayban config set --url \(model.address) --token \(model.token)"
-          }
-          if let tailscale = model.tailscaleAddress {
-            Button("Copier la commande (Tailscale, hors de la maison)") {
-              UIPasteboard.general.string =
-                "cli-anything-rayban config set --url \(tailscale) --token \(model.token)"
-            }
+              "cli-anything-rayban config set --url \"\(model.allAddresses)\" --token \(model.token)"
           }
           Button("Nouveau jeton", role: .destructive) { model.regenerateToken() }
           LabeledContent("Serveur", value: model.serverState)
@@ -56,36 +62,31 @@ struct ContentView: View {
             Task {
               let r = await model.audio.requestPermissions()
               micStatus = "micro \(r.mic ? "✓" : "✗"), voix \(r.speech ? "✓" : "✗")"
-              if r.mic && r.speech { model.audio.startWake(); wakeTick += 1 }
             }
           }
           LabeledContent("Micro / voix", value: micStatus)
         }
 
-        Section("Écoute continue") {
-          Toggle("Mot de réveil « Claude » (micro de l'iPhone)", isOn: Binding(
-            get: { model.audio.wakeEnabled },
-            set: { on in
-              model.audio.wakeEnabled = on
-              if on { model.audio.startWake() } else { model.audio.wake.stop(); model.audio.startBackgroundAudio() }
-              wakeTick += 1
-            }))
-          Picker("Micro", selection: Binding(
-            get: { wakeTick >= 0 ? model.audio.wakeMic : "glasses" },
-            set: { mic in model.audio.setWakeMic(mic); wakeTick += 1 })) {
+        Section("Micro") {
+          // `micTick` relit l'état chaque seconde : AudioService n'est pas observable.
+          LabeledContent("État", value: micState)
+            .foregroundStyle(micTick >= 0 && model.audio.wake.running ? .orange : .primary)
+          Toggle("Autoriser le micro", isOn: Binding(
+            get: { micTick >= 0 && model.audio.micAllowed },
+            set: { on in model.audio.setMicAllowed(on); micTick += 1 }))
+          Picker("Micro utilisé", selection: Binding(
+            get: { micTick >= 0 ? model.audio.wakeMic : "glasses" },
+            set: { mic in model.audio.setWakeMic(mic); micTick += 1 })) {
             Text("Lunettes (comme Meta)").tag("glasses")
             Text("iPhone (musique HD)").tag("phone")
           }
-          Button("Filmer avec Meta (libérer les lunettes)") {
+          Button("Filmer avec Meta (couper le micro)") {
             model.glasses.releaseSession()
-            model.audio.setWakeMic("phone")
-            wakeTick += 1
+            model.audio.setMicAllowed(false)
+            micTick += 1
           }
-          LabeledContent("État", value: wakeTick >= 0 && model.audio.wake.running
-                         ? "micro \(model.audio.wakeInput == "glasses" ? "des lunettes" : "de l'iPhone") ouvert" : "arrêtée")
-          Text("Le micro reste ouvert : la musique n'est plus coupée (en qualité « appel » avec le "
-            + "micro des lunettes). Le mot « Claude » est cherché seulement quand le PC attend ; "
-            + "deux notes confirment qu'il t'a entendu.")
+          Text("Le micro s'ouvre seulement quand une conversation tourne sur le PC, et se ferme à la "
+            + "fin (au plus 3 minutes après). Interrupteur coupé : rien ne peut le rouvrir.")
             .font(.footnote).foregroundStyle(.secondary)
         }
 
@@ -96,7 +97,7 @@ struct ContentView: View {
                                                      body: Data())) }
           }
           Button("Arrêter le flux") { model.glasses.stopStream() }
-          Button("Dire « Le pont fonctionne »") {
+          Button("Dire « Le pont fonctionne » (voix de l'iPhone)") {
             Task { _ = try? await model.audio.say(text: "Le pont fonctionne", lang: "fr-FR", rate: 0.5) }
           }
           if let img = model.glasses.previewImage {
@@ -114,13 +115,20 @@ struct ContentView: View {
         }
 
         Section {
-          Text("Laisse l'app ouverte au premier plan : iOS coupe le serveur et la caméra "
-            + "quand elle passe en arrière-plan. L'écran ne se met pas en veille tant qu'elle est ouverte.")
+          Text("Version \(BridgeModel.appVersion). L'app reste joignable en arrière-plan ; ouvre-la un instant "
+            + "au début d'une conversation (iOS n'ouvre le micro que si elle est à l'écran). "
+            + "Ne la ferme pas en jetant sa carte. Après un appel téléphonique, rouvre-la si le PC ne la joint plus.")
             .font(.footnote).foregroundStyle(.secondary)
         }
       }
       .navigationTitle("RayBan Bridge")
       .refreshable { model.refreshAddress() }
+      .task {
+        while !Task.isCancelled {
+          try? await Task.sleep(nanoseconds: 1_000_000_000)
+          micTick += 1
+        }
+      }
     }
   }
 }

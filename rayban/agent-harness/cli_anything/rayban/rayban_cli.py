@@ -157,6 +157,8 @@ def config_show(ctx):
               help="Annoncer la fin d'une session seulement après N secondes de travail.")
 @click.option("--voice", default=None,
               help="iphone, piper:<voix> (ex. piper:fr_FR-tom-medium) ou server:<url> (voix clonée).")
+@click.option("--voice-start", default=None,
+              help="Commande qui lance le serveur de voix ; talk l'utilise si la voix est arrêtée.")
 @click.option("--voice-effect", type=click.Choice(["jarvis", "none"]), default=None,
               help="Effet sur la voix du PC : jarvis (grave, façon IA) ou none.")
 @click.option("--sleep-mic", type=click.Choice(["glasses", "phone"]), default=None,
@@ -170,14 +172,14 @@ def config_show(ctx):
 @click.pass_context
 def config_set(ctx, url, token, captures_dir, lang, brain, claude_model, ollama_model, ollama_url,
                claude_access, claude_dirs, notify_min_seconds, voice, voice_effect, sleep_mic, stt,
-               voice_check, voice_threshold):
+               voice_check, voice_threshold, voice_start):
     """Enregistre des valeurs dans le fichier de configuration."""
     updates = {"url": url, "token": token, "captures_dir": captures_dir, "lang": lang,
                "brain": brain, "claude_model": claude_model, "ollama_model": ollama_model,
                "ollama_url": ollama_url, "claude_access": claude_access, "claude_dirs": claude_dirs,
                "notify_min_seconds": None if notify_min_seconds is None else str(notify_min_seconds),
                "voice": voice, "voice_effect": voice_effect, "sleep_mic": sleep_mic, "stt": stt,
-               "voice_check": voice_check,
+               "voice_check": voice_check, "voice_start": voice_start,
                "voice_threshold": None if voice_threshold is None else str(voice_threshold)}
     updates = {k: v for k, v in updates.items() if v is not None}
     if voice is not None:
@@ -348,14 +350,20 @@ def voice_enroll(ctx, phrases):
         cfg = get_cfg(ctx)
         client = make_client(ctx)
         recs = []
-        for i in range(phrases):
-            audio_core.say(client, ENROLL_PHRASES[i], cfg["lang"])
-            data = audio_core.listen_phrase(client, cfg["lang"], 12, 1.2, 8, "auto", [], True,
-                                            keep_audio=True)
-            if data.get("audio_wav_b64"):
-                recs.append(b64.b64decode(data["audio_wav_b64"]))
-            if not ctx.obj.get("json"):
-                click.echo(f"phrase {i + 1} : {data.get('transcript') or '(rien compris)'}")
+        try:
+            for i in range(phrases):
+                audio_core.say(client, ENROLL_PHRASES[i], cfg["lang"])
+                data = audio_core.listen_phrase(client, cfg["lang"], 12, 1.2, 8, "auto", [], True,
+                                                keep_audio=True)
+                if data.get("audio_wav_b64"):
+                    recs.append(b64.b64decode(data["audio_wav_b64"]))
+                if not ctx.obj.get("json"):
+                    click.echo(f"phrase {i + 1} : {data.get('transcript') or '(rien compris)'}")
+        finally:
+            try:
+                client.post_json("/mic/close", {}, timeout=8)
+            except BridgeError:
+                pass
         result = speaker.enroll(recs)
         audio_core.say(client, "C'est noté, je reconnais ta voix.", cfg["lang"])
         config_core.save({"voice_check": "on"})
@@ -424,6 +432,7 @@ def talk_printer(ctx):
             "info": f"({text})",
             "sleep": "(en veille : dis « Claude » ou « Ollama » pour reprendre)",
             "error": f"⚠ {text}",
+            "warning": text,
             "confirm": f"? {text} (oui / non)",
             "confirmed": f"✓ confirmé : {text}",
             "refused": f"✗ refusé{' : ' + text if text else ''}",
@@ -463,19 +472,30 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
         raise click.UsageError(f"Cerveau inconnu : {cfg['brain']} ({', '.join(brain_core.BRAINS)})")
 
     def do():
+        emit = talk_printer(ctx)
         io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
             make_client(ctx), cfg["lang"], max_seconds, silence,
             sleep_mic=sleep_mic or cfg.get("sleep_mic", "glasses"), stt_spec=cfg.get("stt") or "",
             voice_check=str(cfg.get("voice_check", "off")).lower() in ("on", "1", "true", "yes"),
             voice_threshold=float(cfg.get("voice_threshold") or 0.45),
-            log=None if ctx.obj.get("json") else (lambda m: click.echo(m)))
+            log=lambda m: emit("warning", text=m))
         conv = talk_core.Conversation(io, brain_core.make_brains(cfg), cfg["brain"], always_name,
-                                      talk_printer(ctx), idle_exit, inbox=notify_core.take)
+                                      emit, idle_exit, inbox=notify_core.take)
         with notify_core.talk_session():
             try:
+                if not keyboard:
+                    if not ctx.obj.get("json") and str(cfg.get("voice", "")).startswith("server:"):
+                        click.echo("Préparation de la voix… (environ 1 minute, jusqu'à 4 la première fois après un démarrage du PC)")
+                    from cli_anything.rayban.core import voice_server
+                    voice_server.reset()
+                    if why := io.prepare_voice():
+                        io.log(f"⚠ voix choisie indisponible, voix générique de l'iPhone : {why}")
                 result = conv.run()
             except KeyboardInterrupt:
                 result = {"turns": conv.turns, "brain": conv.current}
+            finally:
+                if not keyboard:
+                    io.close()
         return {"event": "end", **result}
 
     if ctx.obj.get("json"):  # une ligne par événement, la dernière comprise

@@ -253,14 +253,22 @@ un enregistrement de référence de 5 à 15 s que tu as le droit d'utiliser. À 
 environnement Python à part (il impose `transformers==5.15.1`), voir l'en-tête du script, puis :
 
 ```bash
-python tools/qwen_voice_server.py --ref ma-voix.wav --ref-text "Texte exact dit dans ma-voix.wav." --port 8791
-cli-anything-rayban config set --voice server:http://127.0.0.1:8791 --voice-effect none
+python tools/qwen_voice_server.py --ref ma-voix.wav --ref-text "Texte exact dit dans ma-voix.wav." --port 8795
+cli-anything-rayban config set --voice server:http://127.0.0.1:8795 --voice-effect none
 ```
 
 La première phrase après le démarrage prend environ 15 s ; ensuite le petit modèle 0.6B parle plus
 vite que le temps réel sur une GTX 1080 Ti (environ 1 s avant le premier mot). Les réponses sont
 découpées en phrases : la suivante se calcule pendant que la précédente est jouée. Le serveur
 n'écoute que sur `127.0.0.1`.
+
+**Voix lancée toute seule.** `config set --voice-start "<commande de lancement du serveur>"` : `talk`
+lance la voix clonée au début et l'arrête à la fin. Si elle ne peut pas démarrer (carte graphique
+pleine, port déjà pris), la raison s'affiche au lieu d'un repli silencieux sur la voix de l'iPhone.
+
+**Quand le micro est-il ouvert ?** Seulement pendant une conversation : il s'ouvre quand `talk`
+tourne et que l'app est à l'écran, et se ferme à la fin (3 minutes après au plus). L'interrupteur
+« Autoriser le micro » de l'app le coupe pour de bon.
 
 **Mot de réveil et transcription.** Avec une app récente, le micro de l'iPhone reste ouvert en
 permanence dans une seule configuration audio (la musique n'est jamais coupée), le mot « Claude »

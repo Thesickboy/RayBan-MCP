@@ -19,7 +19,12 @@ final class BridgeModel {
   var logLines: [String] = []
   var requestCount = 0
 
+  /// Ce que l'utilisateur doit savoir sur sa connexion (ex. Tailscale coupé en 4G).
+  var networkText = "—"
+  var networkWarning: String?
   @ObservationIgnored private var server: HTTPServer?
+  @ObservationIgnored private let network = NetworkWatcher()
+  @ObservationIgnored private var networkTask: Task<Void, Never>?
 
   init() {
     if let saved = UserDefaults.standard.string(forKey: "token"), !saved.isEmpty {
@@ -37,12 +42,30 @@ final class BridgeModel {
     refreshAddress()
     // Après un appel ou Siri, le son silencieux peut être arrêté sans qu'iOS le dise :
     // on vérifie qu'il tourne vraiment, pas seulement qu'il a déjà tourné.
-    if audio.wakeEnabled {
-      if !audio.wake.running { audio.startWake() }
-    } else if !audio.backgroundHealthy {
-      audio.startBackgroundAudio()
-    }
+    // Le micro, lui, ne s'ouvre pas ici : seulement quand le PC lance une conversation.
+    if !audio.backgroundHealthy { audio.startBackgroundAudio() }
     server?.ensureRunning()
+  }
+
+  /// WiFi ↔ 4G/5G, VPN allumé ou coupé : les adresses changent, le serveur doit suivre.
+  private func networkChanged(cellular: Bool, online: Bool) {
+    networkTask?.cancel()
+    networkTask = Task { @MainActor [weak self] in
+      // L'adresse Tailscale arrive une à deux secondes après le nouveau réseau.
+      for delay in [1.0, 4.0] {
+        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        guard let self, !Task.isCancelled else { return }
+        self.refreshAddress()
+        let vpn = self.tailscaleAddress != nil
+        let text = !online ? "hors ligne" : (cellular ? "4G/5G" : "WiFi") + (vpn ? " + Tailscale" : "")
+        if text != self.networkText { self.log("réseau : \(text)") }
+        self.networkText = text
+        self.networkWarning = online && cellular && !vpn
+          ? "En 4G/5G, le PC ne peut joindre l'iPhone que par Tailscale : ouvre l'app Tailscale et active le VPN."
+          : nil
+      }
+      self?.server?.ensureRunning()
+    }
   }
 
   static func newToken() -> String {
@@ -80,14 +103,23 @@ final class BridgeModel {
     do {
       try server.start()
       self.server = server
+      network.start { [weak self] cellular, online in
+        Task { @MainActor in self?.networkChanged(cellular: cellular, online: online) }
+      }
     } catch {
       serverState = "échec : \(error.localizedDescription)"
     }
   }
 
   func refreshAddress() {
-    address = currentWiFiAddress().map { "http://\($0):\(Self.port)" } ?? "pas de WiFi"
+    address = currentWiFiAddress().map { "http://\($0):\(Self.port)" } ?? "pas de WiFi (utilise l'adresse Tailscale)"
     tailscaleAddress = currentTailscaleAddress().map { "http://\($0):\(Self.port)" }
+  }
+
+  /// Les deux adresses (WiFi puis Tailscale) : le PC prend celle qui répond.
+  var allAddresses: String {
+    [currentWiFiAddress(), currentTailscaleAddress()].compactMap { $0 }
+      .map { "http://\($0):\(Self.port)" }.joined(separator: ";")
   }
 
   // MARK: - Routage
@@ -101,7 +133,10 @@ final class BridgeModel {
       log("refusé (jeton) \(req.method) \(req.path)")
       return .error(.unauthorized)
     }
-    log("\(req.method) \(req.path)")
+    // Une conversation interroge l'app toutes les quelques secondes : ne pas noyer le journal.
+    if req.path != "/v1/listen" && req.path != "/v1/wake" && req.path != "/v1/status" {
+      log("\(req.method) \(req.path)\(req.path == "/v1/say" ? " (voix générique de l'iPhone)" : "")")
+    }
     guard let body = req.json() else { return .error(.badRequest("JSON invalide")) }
     do {
       switch (req.method, req.path) {
@@ -154,10 +189,11 @@ final class BridgeModel {
         let r = try await audio.listen(seconds: seconds, lang: lang,
                                        transcribe: body["transcribe"] as? Bool ?? true, source: source,
                                        phrase: phrase, cue: body["cue"] as? Bool ?? false,
-                                       hints: body["hints"] as? [String] ?? [])
+                                       hints: body["hints"] as? [String] ?? [],
+                                       audioWanted: body["include_audio"] as? Bool ?? true)
         // En conversation, l'app entend aussi ce qui ne lui est pas adressé : ne pas l'afficher.
-        log(phrase == nil ? "écoute \(r.source) : « \(r.transcript) »"
-              : "écoute \(r.source) : \(r.speech ? "phrase reçue" : "silence")")
+        if phrase == nil || r.speech { log(phrase == nil ? "écoute \(r.source) : « \(r.transcript) »"
+              : "écoute \(r.source) : \(r.speech ? "phrase reçue" : "silence")") }
         var reply: [String: Any] = ["transcript": r.transcript, "lang": lang, "source": r.source,
                                     "seconds": r.seconds, "speech": r.speech, "sample_rate": 16000]
         if body["include_audio"] as? Bool ?? true { reply["audio_wav_b64"] = r.wav.base64EncodedString() }
@@ -185,6 +221,10 @@ final class BridgeModel {
       case ("POST", "/v1/glasses/release"):
         glasses.releaseSession()
         return .json(200, ["released": true])
+      case ("POST", "/v1/mic/close"):
+        // Fin de conversation sur le PC : le micro se ferme tout de suite.
+        audio.closeMic("conversation terminée")
+        return .json(200, ["wake_listening": audio.wake.running])
       case ("POST", "/v1/wake_mic"):
         let mic = body["mic"] as? String ?? ""
         guard ["glasses", "phone"].contains(mic) else { throw BridgeFailure.badRequest("mic : glasses ou phone") }
@@ -252,6 +292,8 @@ final class BridgeModel {
       "can_play": true,
       "can_wake": true,
       "wake_listening": audio.wake.running,
+      "mic_allowed": audio.micAllowed,
+      "network": networkText,
       "wake_mic": audio.wakeMic,
       "wake_input": audio.wakeInput,
     ]

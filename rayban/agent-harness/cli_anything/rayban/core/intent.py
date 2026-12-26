@@ -27,7 +27,7 @@ _LOCAL = re.compile(rf"^{_GREET}{_VERB}local\b\s*(?P<rest>.*)$")
 _COMMANDS = {
     "stop": {"stop", "arrete", "arrete toi", "termine", "au revoir", "a plus tard", "bonne nuit",
              "c est tout", "merci c est tout", "fin de la conversation", "arrete la conversation",
-             "bye", "goodbye", "that s all", "stop listening"},
+             "coupe le micro", "ferme le micro", "eteins le micro", "bye", "goodbye", "that s all", "stop listening"},
     "reset": {"nouvelle conversation", "oublie tout", "on repart a zero", "repars a zero",
               "new conversation", "forget everything"},
     "film": {"je filme", "je vais filmer", "mode video", "mode film", "je fais une video",

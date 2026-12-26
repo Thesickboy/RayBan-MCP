@@ -24,6 +24,13 @@ struct BridgeFailure: Error, Sendable {
     status: 409, code: "app_in_background",
     message: "iOS bloque le son : rouvre l'app RayBan Bridge au premier plan (l'audio en "
       + "arrière-plan a été coupé, par exemple par un appel ou une autre app).")
+  /// Coupé par l'utilisateur : le PC ne doit pas insister ni pouvoir le rouvrir.
+  static let micOff = BridgeFailure(
+    status: 409, code: "mic_off",
+    message: "Micro coupé dans l'app RayBan Bridge : réactive « Autoriser le micro » pour parler à Claude.")
+  static let micClosed = BridgeFailure(
+    status: 409, code: "app_in_background",
+    message: "Micro fermé : ouvre l'app RayBan Bridge un instant pour l'ouvrir (iOS l'interdit en arrière-plan).")
   static let micPermission = BridgeFailure(
     status: 403, code: "permission_denied",
     message: "Micro ou reconnaissance vocale refusés : Réglages iOS > RayBan Bridge.")

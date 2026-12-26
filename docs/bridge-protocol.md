@@ -138,6 +138,12 @@ a été arrêtée (appel, Siri) : rouvrir l'app la relance. `/v1/status` : `can_
 (défaut) : micro des lunettes, le Bluetooth reste en mode appel (la musique continue en qualité
 « appel ») ; `phone` : micro de l'iPhone, musique en haute qualité.
 
+### `POST /v1/mic/close`
+Ferme le micro à la fin d'une conversation. Le micro s'ouvre à la première écoute « jusqu'au
+silence » (ou `/v1/wake`), app à l'écran, et se ferme seul après 3 minutes sans demande. Erreurs :
+`app_in_background` (micro fermé, app en arrière-plan) et `mic_off` (coupé par l'utilisateur dans
+l'app : ne pas insister). `/v1/status` : `mic_allowed`, `network`.
+
 ### `POST /v1/say`
 Corps : `{"text": "Bonjour", "lang": "fr-FR", "rate": 0.5}`.
 Lit le texte à voix haute (synthèse vocale iOS), le son sort dans les lunettes

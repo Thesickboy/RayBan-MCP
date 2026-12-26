@@ -40,7 +40,7 @@ def parse(spec: str) -> tuple[str, str]:
     if engine not in ("iphone", "piper", "server"):
         raise VoiceError(f"voix inconnue : {spec!r} (iphone, piper:<voix> ou server:<url>)")
     if engine == "server" and not arg.startswith(("http://", "https://")):
-        raise VoiceError("précise l'adresse du serveur, par ex. server:http://127.0.0.1:8791")
+        raise VoiceError("précise l'adresse du serveur, par ex. server:http://127.0.0.1:8795")
     if engine == "piper" and not arg:
         raise VoiceError("précise la voix Piper, par ex. piper:fr_FR-tom-medium")
     return engine, arg

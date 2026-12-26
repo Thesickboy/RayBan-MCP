@@ -24,7 +24,13 @@ final class WakeListener {
 
   private enum Mode { case idle, waitingWake([String]), capturing, finishing }
 
-  private let engine = AVAudioEngine()
+  /// Recréé à chaque ouverture : après un changement de micro, l'ancien garde un format périmé
+  /// (et un `installTap` avec le mauvais format fait planter l'app).
+  private var engine = AVAudioEngine()
+  /// Le micro DOIT-il être ouvert ? Sans ce drapeau, iOS signalant un changement de
+  /// configuration juste après une coupure voulue, le micro se rouvrait tout seul.
+  private var wanted = false
+  private var restarting = false
   private let tap = WakeTap()
   private var recognizer: SFSpeechRecognizer?
   private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -40,19 +46,37 @@ final class WakeListener {
 
   var playCue: () async -> Void = {}
   var log: (String) -> Void = { _ in }
+  /// Le micro devait rester ouvert et iOS l'a fermé : à l'app de garder le son de fond en vie.
+  var onLost: () -> Void = {}
 
-  var running: Bool { engine.isRunning }
+  var running: Bool { wanted && engine.isRunning }
+  /// iOS a arrêté le micro sans qu'on l'ait demandé (appel, Siri…).
+  var lost: Bool { wanted && !engine.isRunning }
 
   init() {
     tap.onStop = { [weak self] in
       Task { @MainActor in self?.captureEnded() }
     }
-    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                           queue: .main) { [weak self] _ in
+    NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil,
+                                           queue: .main) { [weak self] note in
+      let source = (note.object as? AVAudioEngine).map { ObjectIdentifier($0) }
       Task { @MainActor in
         // Lunettes reconnectées, changement de sortie : iOS arrête le moteur.
-        guard let self, !self.engine.isRunning else { return }
-        do { try self.start() } catch { self.log("écoute continue : relance impossible (\(error.localizedDescription))") }
+        guard let self, self.lost, source == ObjectIdentifier(self.engine), !self.restarting
+        else { return }
+        // Pendant la bascule Bluetooth, le micro peut manquer un court instant : insister un peu.
+        self.restarting = true
+        defer { self.restarting = false }
+        var last: Error?
+        for _ in 0..<6 {
+          guard self.lost else { return }  // coupé entre-temps, ou déjà reparti
+          do { try self.start(); return } catch { last = error }
+          try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        guard self.lost else { return }
+        self.log("micro : fermé par iOS (\(last?.localizedDescription ?? "?"))")
+        self.stop()
+        self.onLost()
       }
     }
   }
@@ -61,25 +85,35 @@ final class WakeListener {
 
   /// À lancer app au premier plan : iOS refuse d'ouvrir le micro depuis l'arrière-plan.
   func start() throws {
-    if engine.isRunning { return }
+    if running { return }
+    engine.stop()
+    engine = AVAudioEngine()
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else {
       throw BridgeFailure(status: 409, code: "no_device", message: "Micro de l'iPhone indisponible.")
     }
-    input.removeTap(onBus: 0)
     input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(tap))
     engine.prepare()
     try engine.start()
-    log("écoute continue : micro ouvert")
+    wanted = true
   }
 
-  func stop() {
-    engine.inputNode.removeTap(onBus: 0)
+  /// Ferme vraiment le micro (le point orange disparaît). Sans effet s'il est déjà fermé.
+  func stop(error: BridgeFailure = .micClosed) {
+    let wasOpen = wanted
+    wanted = false
+    guard wasOpen || engine.isRunning else {
+      finish(nil, error: error)  // sans effet si personne n'attend
+      return
+    }
     engine.stop()
+    engine.inputNode.removeTap(onBus: 0)
+    engine = AVAudioEngine()  // libère l'entrée micro de l'ancien moteur
     stopRecognition()
-    finish(nil, error: BridgeFailure(status: 409, code: "app_in_background",
-                                     message: "Écoute continue arrêtée : rouvre l'app RayBan Bridge."))
+    _ = tap.endCapture()
+    tap.forget()
+    finish(nil, error: error)
   }
 
   /// Pendant que les lunettes parlent : ne pas s'entendre soi-même dire « Claude ».
@@ -102,21 +136,38 @@ final class WakeListener {
   /// `requireWake` : attendre le mot de réveil (veille), puis la demande jusqu'au silence.
   /// Sinon : écouter tout de suite la phrase suivante (conversation en cours).
   func next(requireWake: Bool, words: [String], lang: String, hints: [String], silence: Double,
-            wait: Double, maxSpeech: Double, timeout: Double, cue: Bool) async throws -> Result {
-    guard engine.isRunning else {
+            wait: Double, maxSpeech: Double, timeout: Double, cue: Bool,
+            audioWanted: Bool = true) async throws -> Result {
+    guard running else {
       throw BridgeFailure(status: 409, code: "app_in_background",
                           message: "Écoute continue arrêtée : rouvre l'app RayBan Bridge au premier plan.")
     }
     guard waiter == nil else { throw BridgeFailure.busy }
     // Réglages gardés pour la demande qui suivra le mot de réveil.
     pending = (silence, wait, maxSpeech, cue)
-    try startRecognition(lang: lang, hints: hints + words)
+    do {
+      try startRecognition(lang: lang, hints: hints + words)
+    } catch {
+      // La transcription d'Apple peut manquer (4G faible, permission refusée) : le PC a le son
+      // et transcrit lui-même. Seul le mot de réveil cherché sur l'iPhone en a besoin.
+      if requireWake || !audioWanted { throw error }
+      lastText = ""
+      log("transcription de l'iPhone indisponible : le PC s'en charge")
+    }
     let id = UUID()
     token = id
     if requireWake {
       mode = .waitingWake(words.map(Self.fold))
     } else {
-      if cue { await playCue() }
+      if cue {
+        await playCue()
+        // Micro coupé (ou rouvert ailleurs) pendant le bip : stop() n'a trouvé personne à
+        // prévenir. Sans ce contrôle, l'écoute attendrait pour toujours un micro fermé.
+        guard token == id, running else {
+          if token == id { stopRecognition(); mode = .idle }
+          throw BridgeFailure.micClosed
+        }
+      }
       beginCapture(includeRecent: false, silence: silence, wait: wait, maxSpeech: maxSpeech)
     }
     let limit = requireWake ? timeout : wait + maxSpeech + 5
@@ -303,6 +354,8 @@ final class WakeTap: @unchecked Sendable {
 
   func setRequest(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.lock(); request = r; lock.unlock() }
   func setMuted(_ m: Bool) { lock.lock(); muted = m; lock.unlock() }
+  /// Micro fermé : ne rien garder de ce qui a été entendu.
+  func forget() { lock.lock(); recent = []; converter = nil; lock.unlock() }
 
   func beginCapture(includeRecent: Bool, silence: Double, wait: Double, maxSpeech: Double) {
     lock.lock(); defer { lock.unlock() }
