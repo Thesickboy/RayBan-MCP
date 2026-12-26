@@ -284,11 +284,10 @@ télé ou une vidéo. Tout reste sur le PC. `config set --voice-threshold 0.55` 
 des lunettes, qui entend surtout toi (la musique continue, en qualité « appel ») ; « iPhone » garde
 la musique en haute qualité.
 
-**Musique pendant la conversation.** Ouvrir le micro des lunettes fait passer le Bluetooth en mode
-« appel » : la musique se coupe ou perd en qualité. `config set --sleep-mic phone` (ou
-`talk --sleep-mic phone`) écoute le mot de réveil avec le micro de l'iPhone pendant la veille : la
-musique reste en haute qualité ; garde l'iPhone près de toi. App en arrière-plan pendant qu'une autre
-app joue du son : iOS refuse de toute façon le micro des lunettes, le pont prend celui de l'iPhone.
+**Musique pendant la conversation.** Le micro des lunettes fait passer le Bluetooth en mode
+« appel » : la musique perd en qualité, c'est une limite du Bluetooth. Choisis dans l'app :
+« Lunettes (comme Meta) », ou « iPhone (musique HD) » en gardant l'iPhone près de toi. Le PC respecte
+ce choix ; `talk --sleep-mic phone` ou `glasses` (ou `config set --sleep-mic …`) l'impose.
 
 ### Mode conversation (mains libres)
 
@@ -339,16 +338,23 @@ cli-anything-rayban talk                    # ou une seule fois : talk --access 
 |---|---|
 | « Claude, qu'est-ce que je regarde ? » / « lis ce panneau » | Il prend une photo avec les lunettes (seulement si tu le demandes) |
 | « Claude, qu'y a-t-il dans mon fichier de notes ? » | Il lit les fichiers de `--claude-dirs` (par défaut : ton dossier perso) |
-| « Claude, crée un fichier… / lance… » | Il annonce ce qu'il va faire, **« Tu confirmes ? »**, et n'agit qu'après un **oui** à voix haute |
+| « Claude, crée un fichier… / lance… » | Il annonce la vraie action (affichée en entier sur l'écran du PC), **« Tu confirmes ? »**, et n'agit qu'après un **oui** à voix haute |
 | « Claude, quelles sessions Claude Code sont ouvertes ? » | Il liste les sessions ouvertes sur l'ordinateur |
 | « Claude, demande à la session Jarvis où elle en est » | Il envoie le message (après ton oui) ; la réponse de la session est lue dans les lunettes dès qu'elle arrive |
 | « Claude, crée une session dans le projet Pokz pour corriger le bouton de connexion » | Il trouve le dossier, annonce ce qu'il va ouvrir et, après ton oui, ouvre une nouvelle fenêtre Claude Code avec ta demande. La session prévient `Lunettes` quand elle a fini |
 
 Fonctionnement : un seul processus `claude -p` reste ouvert pendant la conversation (stream-json),
-nommé **`Lunettes`** pour que les autres sessions puissent lui répondre. Lire des fichiers, chercher
-sur le web, prendre une photo et lister les sessions sont permis ; chaque commande, modification de
-fichier et message à une session passe par une confirmation vocale (`--permission-prompt-tool
-stdio`). Tes réglages Claude Code, hooks, `CLAUDE.md` de projet et autres serveurs MCP ne sont pas
+nommé **`Lunettes`** pour que les autres sessions puissent lui répondre. Trois niveaux :
+
+- **libre** : lire dans `--claude-dirs`, chercher sur le web, prendre une photo quand tu le demandes,
+  lister les sessions ;
+- **après ton « oui »** : commande, fichier modifié, page web ouverte, lecture ailleurs, message à une
+  session. « Oui mais attends » vaut non. Avec `voice_check`, seule ta voix compte : si elle ne peut
+  pas être vérifiée, l'action est refusée ;
+- **refusé à la voix** : dossiers de secrets (`.ssh`, `.env`, `.claude`, `AppData`…) et commandes
+  irréversibles (effacer un dossier, `git push --force`, formater…). Fais-les au clavier. C'est une
+  ceinture de sécurité, pas un coffre-fort : écoute la commande annoncée avant de dire oui.
+ Tes réglages Claude Code, hooks, `CLAUDE.md` de projet et autres serveurs MCP ne sont pas
 chargés (`--setting-sources ""`, `--strict-mcp-config`).
 
 Les nouvelles sessions sont des sessions Claude Code normales : elles gardent tes réglages de
@@ -358,9 +364,9 @@ réponds sur l'ordinateur (dis « elle peut modifier sans demander » pour l'ouv
 « Trust this folder? » : le pont n'y répond jamais à ta place, ouvre donc Claude Code une première
 fois à la main dans ce dossier.
 
-> ⚠️ N'importe qui près de toi peut parler à tes lunettes. En mode PC, les fichiers de `--claude-dirs`
-> peuvent être lus et dits à voix haute sans confirmation, et un « oui » dit par quelqu'un d'autre
-> compterait. Garde peu de dossiers, et reste sur l'accès web quand tu n'es pas seul.
+> ⚠️ Sans `voice_check`, n'importe qui près de toi peut parler à tes lunettes et dire « oui ». Les
+> fichiers de `--claude-dirs` peuvent être lus et dits à voix haute sans confirmation. Garde peu de
+> dossiers, enregistre ta voix, et reste sur l'accès web quand tu n'es pas seul.
 
 ### Alertes de tes sessions Claude Code
 
@@ -408,8 +414,9 @@ cli-anything-rayban --url http://127.0.0.1:8790 --token test camera photo
 
 ## Vie privée et sécurité
 
-- Tout reste sur ton **réseau local** : lunettes → iPhone → ton ordinateur. Le projet n'a aucun
-  serveur. La transcription utilise `SFSpeechRecognizer` d'Apple, qui peut envoyer l'audio à Apple
+- Les lunettes et l'ordinateur parlent sur ton **réseau local** (tes phrases, et les photos ou fichiers
+  que tu lui demandes de regarder, partent ensuite chez Anthropic quand tu parles à Claude). Le projet n'a aucun serveur.
+  `~/.cli-anything-rayban/talk.log` garde des durées et des scores de voix, jamais tes paroles. La transcription utilise `SFSpeechRecognizer` d'Apple, qui peut envoyer l'audio à Apple
   selon la langue et l'appareil. Le mode conversation transcrit sur l'iPhone quand la langue le
   permet, et ne transmet ni ne garde les enregistrements. Le texte adressé à Claude va chez Anthropic.
 - Toutes les routes sauf `GET /v1/ping` exigent le **jeton** affiché dans l'app (« Nouveau jeton »

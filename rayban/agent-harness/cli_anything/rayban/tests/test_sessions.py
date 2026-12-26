@@ -75,17 +75,25 @@ def test_create_session_launches(tree, tmp_path, monkeypatch):
     assert res == {"name": "Bouton", "folder": str(target), "pid": 42, "allow_edits": False}
     if sys.platform == "win32":
         script = base64.b64decode(seen["cmd"][-1]).decode("utf-16-le")
-        assert "'--name' 'Bouton'" in script and "corrige le bouton" in script
-        assert "Lunettes" in script and "stdin" not in seen["kw"]
+        texts = _texts(script)
+        assert texts[-3:-1] == ["--name", "Bouton"] and "corrige le bouton" in texts[-1]
+        assert "Lunettes" in texts[-1] and "stdin" not in seen["kw"]
     with pytest.raises(sessions.SessionError, match="hors des dossiers"):
         sessions.create_session(str(tmp_path.parent), "x", [tree / "Documents"])
+
+
+def _texts(script):
+    """Les textes cachés en base64 dans le script PowerShell."""
+    import re
+    return [base64.b64decode(x).decode() for x in re.findall(r"FromBase64String\('([^']*)'\)", script)]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="lanceur PowerShell propre à Windows")
 def test_quotes_are_safe():
     cmd = sessions.launch_command(Path("C:/x"), "l'idée « test » ; & | %PATH%", "Nom", "claude")
     script = base64.b64decode(cmd[-1]).decode("utf-16-le")
-    assert "'l''idée « test » ; & | %PATH%'" in script
+    assert _texts(script)[-1] == "l'idée « test » ; & | %PATH%"
+    assert "PATH" not in script
 
 
 def test_voice_confirmation_phrase():

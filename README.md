@@ -303,15 +303,23 @@ cli-anything-rayban talk                    # or once: talk --access pc
 |---|---|
 | "Claude, what am I looking at?" / "read this sign" | Takes a photo through the glasses (only when you ask) |
 | "Claude, what's in my notes file?" | Reads files in `--claude-dirs` (default: your home folder) |
-| "Claude, create a file … / run …" | Says what it is about to do, **"Tu confirmes ?"**, and only acts on a spoken **yes** |
+| "Claude, create a file … / run …" | Says the real action (shown in full on the computer screen), **"Tu confirmes ?"**, and only acts on a spoken **yes** |
 | "Claude, which Claude Code sessions are open?" | Lists the sessions running on the computer |
 | "Claude, ask the Jarvis session where it's at" | Sends the message (after your yes); the session's answer is read in your glasses when it arrives |
 | "Claude, start a session in the Pokz project to fix the login button" | Finds the folder, says what it will open, and after your yes opens a new Claude Code window there with your request. The session reports back to `Lunettes` when done |
 
 How it works: a single `claude -p` process stays open during the conversation (stream-json), named
-**`Lunettes`** so other sessions can message it back. Reading files, web search, the photo tool and
-the session list are allowed; every command, file change and message to a session goes through a
-spoken confirmation (`--permission-prompt-tool stdio`). Your Claude Code settings, hooks, project
+**`Lunettes`** so other sessions can message it back. Three levels:
+
+- **free**: reading inside `--claude-dirs`, web search, a photo when you ask, listing sessions;
+- **after your spoken "yes"**: commands, file changes, opening a web page, reading elsewhere, messages
+  to a session. "Oui mais attends" means no. With `voice_check`, only your voice counts: if it cannot
+  be verified, the action is refused;
+- **refused by voice**: secret folders (`.ssh`, `.env`, `.claude`, `AppData`…) and irreversible
+  commands (deleting a folder, `git push --force`, formatting…). Do those at the keyboard. This is a
+  seat belt, not a vault: listen to the command before saying yes.
+
+ Your Claude Code settings, hooks, project
 `CLAUDE.md` and other MCP servers are not loaded (`--setting-sources ""`, `--strict-mcp-config`).
 
 New sessions are ordinary Claude Code sessions: they keep your permission settings, so if one asks
@@ -320,9 +328,9 @@ for a permission you hear "La session X attend ta réponse" and answer it on the
 Claude Code was never opened shows "Trust this folder?": the bridge never answers that for you, so
 open Claude Code there once by hand first.
 
-> ⚠️ Anyone near you can talk to your glasses. In PC mode, files in `--claude-dirs` can be read and
-> spoken out loud without confirmation, and a spoken "yes" from someone else would count. Keep the
-> folder list small, and use the default web access when you are not alone.
+> ⚠️ Without `voice_check`, anyone near you can talk to your glasses and say "yes". Files in
+> `--claude-dirs` can be read and spoken out loud without confirmation. Keep the folder list small,
+> enroll your voice, and use the default web access when you are not alone.
 
 ### Alerts from your Claude Code sessions
 
@@ -412,11 +420,10 @@ Everything stays on the computer. `config set --voice-threshold 0.55` is stricte
 glasses' mic, which mostly hears you (music keeps playing, in call quality); "iPhone" keeps
 high-quality music.
 
-**Music while talking.** Opening the glasses' microphone switches Bluetooth to "call" mode, which cuts
-or degrades music. `config set --sleep-mic phone` (or `talk --sleep-mic phone`) listens for the wake
-word with the iPhone microphone while the conversation is asleep, so music stays in high quality; keep
-the iPhone close. When the app is in the background and another app plays audio, iOS refuses the
-glasses' microphone anyway and the bridge falls back to the iPhone one.
+**Music while talking.** The glasses' microphone switches Bluetooth to "call" mode, which lowers music
+quality: that is a Bluetooth limit. Choose in the app: "Lunettes (comme Meta)", or "iPhone (musique
+HD)" with the iPhone close to you. The computer follows that choice; `talk --sleep-mic phone` or
+`glasses` (or `config set --sleep-mic …`) overrides it.
 
 ### Configuration
 
@@ -437,7 +444,7 @@ Precedence: command-line options › environment variables › config file › d
 | Minimum work time before "session finished" | `--notify-min-seconds` | `RAYBAN_NOTIFY_MIN_SECONDS` | `60` |
 | Voice (`iphone`, `piper:<voice>` or `server:<url>`) | `--voice` | `RAYBAN_VOICE` | `iphone` |
 | Effect on the computer voice (`jarvis` / `none`) | `--voice-effect` | `RAYBAN_VOICE_EFFECT` | `jarvis` |
-| Microphone while `talk` is asleep (`glasses` / `phone`) | `--sleep-mic` | `RAYBAN_SLEEP_MIC` | `glasses` |
+| Microphone (`app` = the choice made in the app, `glasses`, `phone`) | `--sleep-mic` | `RAYBAN_SLEEP_MIC` | `app` |
 | Config file path | | `RAYBAN_CONFIG` | `~/.cli-anything-rayban/config.json` |
 
 `cli-anything-rayban config show` prints the effective values and where each comes from (token
@@ -479,8 +486,9 @@ take real time.
 
 ## Privacy and security
 
-- Everything stays on your **local network**: glasses → iPhone → your computer. The project runs no
-  server of its own. Speech recognition uses Apple's `SFSpeechRecognizer`, which may send audio to
+- The glasses, iPhone and computer talk over your **local network**; the project runs no server of its
+  own. When you talk to Claude, your sentences, and the photos or files you ask it to look at, go to
+  Anthropic. `~/.cli-anything-rayban/talk.log` keeps timings and voice scores, never your words. Speech recognition uses Apple's `SFSpeechRecognizer`, which may send audio to
   Apple depending on the language and device. Conversation mode transcribes on the iPhone itself when
   the language allows it, and neither sends nor stores the recordings. Text addressed to Claude goes
   to Anthropic.

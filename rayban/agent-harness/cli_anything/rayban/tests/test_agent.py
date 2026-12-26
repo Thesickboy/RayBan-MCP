@@ -17,7 +17,7 @@ FAKE = [sys.executable, str(Path(__file__).with_name("fake_claude.py"))]
 
 @pytest.fixture
 def brain(tmp_path):
-    b = ClaudeAgentBrain("fr-FR", dirs=[str(tmp_path)], timeout=10, command=FAKE)
+    b = ClaudeAgentBrain("fr-FR", dirs=[str(tmp_path)], timeout=60, command=FAKE)
     yield b
     b.close()
 

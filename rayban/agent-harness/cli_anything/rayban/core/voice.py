@@ -151,11 +151,53 @@ def language_name(lang: str) -> str:
     return LANGS.get((lang or "fr").split("-")[0].lower(), "French")
 
 
+# Phrases dites tout le temps : fabriquées une fois, puis rejouées sans attendre. Seulement
+# celles-ci : aucune réponse de Claude n'est gardée sur le disque.
+FIXED_PHRASES = {
+    "Je m'en occupe.", "Je cherche, un instant.", "Tu confirmes ?", "C'est parti.",
+    "D'accord, je ne le fais pas.", "Réponds oui ou non.", "Sans réponse claire, je ne le fais pas.",
+    "À bientôt.", "Claude t'écoute.", "Je t'écoute de nouveau.",
+    "Pour me reparler, ouvre l'application un instant."}
+
+
+def _phrase_file(text: str, spec: str, lang: str) -> Path | None:
+    """Fichier d'une phrase fixe ; None si on ne sait pas quelle voix sert (serveur lancé à la main)."""
+    import hashlib
+    from cli_anything.rayban.core import config as config_core
+    start = config_core.resolve().get("voice_start")
+    if not start:
+        return None
+    stamps = []  # voix réenregistrée sous le même nom : ne pas ressortir l'ancienne
+    for quoted, bare in re.findall(r'"([^"]+)"|(\S+)', start):
+        name = quoted or bare
+        if name.lower().endswith(".wav"):
+            try:
+                st = Path(name).stat()
+                stamps.append(f"{st.st_size}-{st.st_mtime_ns}")
+            except OSError:
+                pass
+    key = hashlib.sha256("\n".join((spec, start, lang, text, *stamps)).encode()).hexdigest()[:20]
+    return config_core.config_path().parent / "voice-cache" / f"{key}.wav"
+
+
 def synthesize(text: str, spec: str, effect: str = "jarvis", rate: float = 0.5, lang: str = "fr-FR") -> bytes:
     """WAV mono 16 bits. `rate` suit l'échelle de /v1/say (0,5 = normal)."""
     engine, arg = parse(spec)
     if engine == "server":
-        return server_tts(arg, speakable(text), language_name(lang))
+        clean = speakable(text)
+        keep = _phrase_file(clean, spec, lang) if clean in FIXED_PHRASES else None
+        if keep and keep.exists():
+            return keep.read_bytes()
+        wav = server_tts(arg, clean, language_name(lang))
+        if keep:
+            try:
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                tmp = keep.with_suffix(".part")
+                tmp.write_bytes(wav)
+                tmp.replace(keep)
+            except OSError:
+                pass
+        return wav
     if engine != "piper":
         raise VoiceError("synthesize ne sert qu'aux voix du PC")
     import numpy as np

@@ -39,6 +39,9 @@ _COMMANDS = {
 }
 
 
+_POLITE = re.compile(r"^(?:(?:bon|alors|euh|ok|et)\s+)+|(?:\s+(?:maintenant|stp|s il te plait|s il vous plait|merci|please))+$")
+
+
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKD", text or "")
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
@@ -65,8 +68,9 @@ def parse(text: str) -> Intent:
         rest = m["rest"]
     elif m := _LOCAL.match(norm):
         brain, rest = OLLAMA, m["rest"]
+    order = _POLITE.sub("", rest).strip()  # « je filme maintenant s'il te plaît »
     for command, phrases in _COMMANDS.items():
-        if rest in phrases:
+        if rest in phrases or order in phrases:
             return Intent(brain, command)
     if brain and rest in ("", "s il te plait", "stp", "please", "maintenant", "tu es la", "t es la"):
         return Intent(brain, "switch")

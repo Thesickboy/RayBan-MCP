@@ -140,8 +140,20 @@ def session_name(folder: Path, given: str | None = None) -> str:
     return re.sub(r"[\r\n\"]+", " ", name)[:60]
 
 
-def _ps_quote(text: str) -> str:
-    return "'" + text.replace("'", "''") + "'"
+def _ps_text(text: str) -> str:
+    """Texte quelconque dans un script PowerShell, sans guillemets à protéger.
+
+    PowerShell prend aussi ’ ‘ ‚ ‛ pour des apostrophes : un texte entre apostrophes pouvait se
+    refermer tout seul et la suite devenir une commande. En base64, rien n'est interprété.
+    """
+    b64 = base64.b64encode(text.encode("utf-8")).decode()
+    return f"([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"
+
+
+def _native_arg(text: str) -> str:
+    """PowerShell 5.1 ne protège pas les guillemets des arguments d'un .exe : on le fait."""
+    text = re.sub(r'(\\*)"', r'\1\1\\"', text)
+    return re.sub(r"(\\+)$", r"\1\1", text)
 
 
 def launch_command(folder: Path, prompt: str, name: str, claude: str,
@@ -151,11 +163,12 @@ def launch_command(folder: Path, prompt: str, name: str, claude: str,
     if permission_mode:
         args += ["--permission-mode", permission_mode]
     if prompt:
-        args.append(prompt)
+        # Une espace devant : jamais une option, et PowerShell 5.1 garde bien un seul argument.
+        args.append(" " + prompt if prompt.startswith("-") or '"' in prompt else prompt)
     if sys.platform == "win32":
-        script = (f"$Host.UI.RawUI.WindowTitle = {_ps_quote('Claude - ' + name)}; "
-                  f"Set-Location -LiteralPath {_ps_quote(str(folder))}; "
-                  "& " + " ".join(_ps_quote(a) for a in args))
+        script = (f"$Host.UI.RawUI.WindowTitle = {_ps_text('Claude - ' + name)}; "
+                  f"Set-Location -LiteralPath {_ps_text(str(folder))}; "
+                  "& " + " ".join([_ps_text(args[0]), *(_ps_text(_native_arg(a)) for a in args[1:])]))
         encoded = base64.b64encode(script.encode("utf-16-le")).decode()
         return ["powershell.exe", "-NoLogo", "-NoExit", "-EncodedCommand", encoded]
     import shlex
@@ -178,6 +191,10 @@ def create_session(folder: str, prompt: str, roots: list[str | Path], name: str 
     claude = shutil.which("claude")
     if not claude:
         raise SessionError("Claude Code (commande `claude`) est introuvable sur cet ordinateur.")
+    if sys.platform == "win32" and claude.lower().endswith((".cmd", ".bat")):
+        # cmd.exe relirait la demande comme une commande (« & », %PATH%…).
+        raise SessionError("Cette installation de Claude Code (npm) ne permet pas d'ouvrir une session à la "
+                           "voix sans risque : installe la version Windows de Claude Code (claude.exe).")
     path = resolve_folder(folder, roots)
     allowed = [Path(r).resolve() for r in roots if Path(r).exists()]
     if allowed and not any(path.resolve() == r or r in path.resolve().parents for r in allowed):

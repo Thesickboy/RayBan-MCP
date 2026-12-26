@@ -161,7 +161,7 @@ def config_show(ctx):
               help="Commande qui lance le serveur de voix ; talk l'utilise si la voix est arrêtée.")
 @click.option("--voice-effect", type=click.Choice(["jarvis", "none"]), default=None,
               help="Effet sur la voix du PC : jarvis (grave, façon IA) ou none.")
-@click.option("--sleep-mic", type=click.Choice(["glasses", "phone"]), default=None,
+@click.option("--sleep-mic", type=click.Choice(["app", "glasses", "phone"]), default=None,
               help="Micro de talk en veille : glasses, ou phone (la musique n'est pas coupée).")
 @click.option("--stt", default=None,
               help="Transcription : whisper (sur le PC, plus fiable), whisper:<modèle> ou iphone.")
@@ -434,6 +434,7 @@ def talk_printer(ctx):
             "error": f"⚠ {text}",
             "warning": text,
             "confirm": f"? {text} (oui / non)",
+            "detail": f"  action exacte : {text}",
             "confirmed": f"✓ confirmé : {text}",
             "refused": f"✗ refusé{' : ' + text if text else ''}",
             "message": f"✉ {text}",
@@ -457,8 +458,8 @@ def talk_printer(ctx):
 @click.option("--keyboard", is_flag=True, help="Taper au lieu de parler (sans lunettes).")
 @click.option("--access", type=click.Choice(config_core.ACCESS), default=None,
               help="Ce que Claude peut faire : web, ou pc (vue, fichiers, commandes, sessions).")
-@click.option("--sleep-mic", type=click.Choice(["glasses", "phone"]), default=None,
-              help="Micro en veille : glasses, ou phone (la musique dans les lunettes n'est pas coupée).")
+@click.option("--sleep-mic", type=click.Choice(["app", "glasses", "phone"]), default=None,
+              help="Micro : app (choix fait dans l'app), glasses, ou phone (belle musique).")
 @click.pass_context
 def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max_seconds,
          idle_exit, keyboard, access, sleep_mic):
@@ -475,7 +476,7 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
         emit = talk_printer(ctx)
         io = talk_core.KeyboardIO() if keyboard else talk_core.GlassesIO(
             make_client(ctx), cfg["lang"], max_seconds, silence,
-            sleep_mic=sleep_mic or cfg.get("sleep_mic", "glasses"), stt_spec=cfg.get("stt") or "",
+            sleep_mic=sleep_mic or cfg.get("sleep_mic", "app"), stt_spec=cfg.get("stt") or "",
             voice_check=str(cfg.get("voice_check", "off")).lower() in ("on", "1", "true", "yes"),
             voice_threshold=float(cfg.get("voice_threshold") or 0.45),
             log=lambda m: emit("warning", text=m))

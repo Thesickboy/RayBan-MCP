@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 import threading
 import wave
@@ -21,7 +22,8 @@ _model = None
 _model_name = None
 _lock = threading.Lock()
 
-# Le contexte aide Whisper à écrire les noms propres comme il faut.
+# Le contexte aide Whisper à écrire les noms propres comme il faut. Jamais en veille : il lui
+# souffle « Claude » (sur du bruit, ou « le cloud est en panne » → « Claude est en panne »).
 PROMPT = ("Conversation en français avec Claude, l'assistant, dans des lunettes Ray-Ban Meta. "
           "Noms possibles : Claude, Ollama, session, Claude Code, Ray-Ban.")
 
@@ -98,19 +100,38 @@ def _samples(wav_bytes: bytes):
     return x
 
 
+def speech_seconds(wav_bytes: bytes) -> float | None:
+    """Durée de vraie parole (détecteur Silero, ~10 ms de calcul). None si impossible à dire."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        parts = get_speech_timestamps(_samples(wav_bytes), VadOptions(
+            min_speech_duration_ms=100, min_silence_duration_ms=300, speech_pad_ms=100))
+        return sum(p["end"] - p["start"] for p in parts) / 16000
+    except Exception:  # noqa: BLE001 - absent ou son illisible : les autres filtres décident
+        return None
+
+
+def is_echo(text: str) -> bool:
+    """Whisper qui recopie sa phrase d'aide au lieu d'écouter."""
+    words = re.findall(r"\w+", text.lower())
+    helper = " ".join(re.findall(r"\w+", PROMPT.lower())) + " claude ollama"
+    return len(words) >= 4 and " ".join(words) in helper
+
+
 def transcribe(wav_bytes: bytes, lang: str = "fr-FR", model: str = DEFAULT_MODEL,
                hints: list[str] | None = None) -> str:
     x = _samples(wav_bytes)
     if len(x) < 16000 * 0.3:
         return ""
-    prompt = PROMPT + (" " + ", ".join(hints) + "." if hints else "")
+    prompt = f"{PROMPT} {', '.join(hints)}." if hints else None
     with _lock:
         m = _load(model)
         segments, _info = m.transcribe(x, language=(lang or "fr").split("-")[0], beam_size=5,
                                        vad_filter=True, initial_prompt=prompt,
                                        condition_on_previous_text=False)
         text = " ".join(s.text.strip() for s in segments)
-    return " ".join(text.split())
+    text = " ".join(text.split())
+    return "" if is_echo(text) else text
 
 
 def warm(model: str = DEFAULT_MODEL) -> None:

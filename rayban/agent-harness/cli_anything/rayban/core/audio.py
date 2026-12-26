@@ -81,6 +81,21 @@ def _speak_pipelined(client: BridgeClient, text: str, voice: str, lang: str) -> 
     return res
 
 
+def render(text: str, lang: str) -> bytes | None:
+    """Fabrique une phrase à l'avance sur le PC ; None si c'est à l'iPhone de parler."""
+    from cli_anything.rayban.core import config as config_core
+    from cli_anything.rayban.core import voice as voice_core
+    cfg = config_core.resolve()
+    spec = cfg.get("voice", "iphone")
+    if voice_core.parse(spec)[0] == "iphone" or len(voice_core.sentences(text)) != 1:
+        return None
+    return voice_core.synthesize(text, spec, cfg.get("voice_effect", "jarvis"), 0.5, lang)
+
+
+def play_wav(client: BridgeClient, wav: bytes) -> dict:
+    return client.post_json("/play", {"audio_b64": base64.b64encode(wav).decode()}, timeout=120)
+
+
 def speak(client: BridgeClient, text: str, lang: str, rate: float = 0.5,
           voice: str | None = None, effect: str | None = None) -> dict:
     """Voix réglée (`voice`) : PC (Piper + /v1/play) ou iPhone ; repli sur l'iPhone."""

@@ -29,7 +29,7 @@ DEFAULTS = {
     "voice_start": "",  # commande qui lance le serveur de voix (voice = server:…) avec talk
     "voice_effect": "jarvis",  # jarvis ou none (voix du PC seulement)
     "stt": "",  # transcription : whisper[:modèle] (défaut si installé) ou iphone
-    "sleep_mic": "glasses",  # micro en veille : glasses, ou phone (la musique n'est pas coupée)
+    "sleep_mic": "app",  # micro : app (choix fait dans l'app), glasses, ou phone (belle musique)
     "voice_check": "off",  # on : ignorer les phrases qui ne sont pas de la voix enregistrée
     "voice_threshold": "0.45",  # ressemblance minimale (0 à 1) avec la voix enregistrée
 }
