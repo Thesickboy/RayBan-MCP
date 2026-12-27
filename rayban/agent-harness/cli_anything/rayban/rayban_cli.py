@@ -7,6 +7,8 @@ Device Access Toolkit), voir docs/bridge-protocol.md.
 from __future__ import annotations
 
 import json
+import threading
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -415,6 +417,17 @@ def voice_try(ctx, text, spec, effect, out):
 # talk
 # ---------------------------------------------------------------------------
 
+def is_admin() -> bool:
+    """Programme lancé « en tant qu'administrateur » (Windows) ou root."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        return os.geteuid() == 0
+    except (AttributeError, OSError):
+        return False
+
+
 def talk_printer(ctx):
     """Affiche les événements de la conversation (une ligne JSON chacun avec --json)."""
     def emit(kind, **data):
@@ -485,12 +498,22 @@ def talk(ctx, brain, claude_model, ollama_model, lang, always_name, silence, max
         with notify_core.talk_session():
             try:
                 if not keyboard:
+                    if is_admin():
+                        io.log("⚠ Fenêtre ouverte en administrateur : tes autres sessions Claude ne pourront pas "
+                               "répondre, et les commandes acceptées à la voix auraient tous les droits. "
+                               "Ferme-la et relance dans un PowerShell normal.")
+                    # En même temps que la voix : la première phrase n'attend plus Whisper.
+                    ears = threading.Thread(target=io.warm, daemon=True)
+                    ears.start()
                     if not ctx.obj.get("json") and str(cfg.get("voice", "")).startswith("server:"):
                         click.echo("Préparation de la voix… (environ 1 minute, jusqu'à 4 la première fois après un démarrage du PC)")
                     from cli_anything.rayban.core import voice_server
                     voice_server.reset()
                     if why := io.prepare_voice():
                         io.log(f"⚠ voix choisie indisponible, voix générique de l'iPhone : {why}")
+                if not keyboard:
+                    ears.join()
+                    io.beep()  # prêt : on peut parler
                 result = conv.run()
             except KeyboardInterrupt:
                 result = {"turns": conv.turns, "brain": conv.current}

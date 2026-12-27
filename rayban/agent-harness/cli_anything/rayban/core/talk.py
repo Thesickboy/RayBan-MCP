@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from difflib import SequenceMatcher
 
 from cli_anything.rayban.core import speaker, audio, intent, stt
 from cli_anything.rayban.core.guard import is_yes
@@ -107,6 +108,13 @@ def find_wake(text: str) -> tuple[str, str] | None:
     return None
 
 
+def maybe_name(text: str) -> bool:
+    """« Claude » a peut-être été dit mais mal entendu (« Laude », « Cloud », nom en milieu de phrase)."""
+    words = [w.translate(_FOLD) for w in re.findall(r"\w+", (text or "").lower())]
+    return any(w in _WAKE_TOKENS for w in words) or any(
+        len(w) >= 4 and SequenceMatcher(None, w, "claude").ratio() >= 0.7 for w in words[:3])
+
+
 _UNFINISHED = {"et", "ou", "de", "du", "des", "que", "qui", "pour", "avec", "le", "la", "les", "un", "une", "a",
                "dans", "sur", "mais", "donc", "si", "comment", "est", "mon", "ma", "mes", "euh"}
 
@@ -120,7 +128,9 @@ def unfinished(text: str) -> bool:
 
 
 TONES = {
-    "wake": (((660, 0.11), (990, 0.14)), 0.35),     # deux notes montantes : je t'écoute
+    # Le silence du début laisse le Bluetooth se réveiller : sans lui, un son court est mangé.
+    "wake": (((0, 0.18), (660, 0.10), (880, 0.10), (1320, 0.20)), 0.6),  # trois notes montantes : je t'ai entendu
+    "unsure": (((0, 0.18), (440, 0.12), (0, 0.05), (440, 0.12)), 0.45),  # deux notes graves : redis « Claude »
     "thinking": (((990, 0.09), (740, 0.13)), 0.25),  # deux notes descendantes : compris, je réfléchis
     "pulse": (((520, 0.09), (0, 0.06), (520, 0.09)), 0.12),  # petit battement doux : je réfléchis encore
 }
@@ -273,7 +283,13 @@ class GlassesIO:
             name = by_apple[0]
             rest = whisper if whisper and whisper != apple else by_apple[1]
         else:
+            unsure = maybe_name(whisper) or maybe_name(apple)
+            trace("reveil", nom=False, doute=unsure)
+            # Seulement si c'est bien sa voix : une télé ne doit pas faire sonner les lunettes.
+            if unsure and self.voice_check:
+                self.beep("unsure")
             return ""
+        trace("reveil", nom=True)
         self.beep()
         whole = f"{name}, {rest}"
         # « Claude, stop » ou « Claude, combien de farine ? » dit d'une traite : pas d'attente.
@@ -367,10 +383,12 @@ class GlassesIO:
     def beep(self, kind: str = "wake") -> None:
         """Petit son dans les lunettes (n'arrête pas le micro)."""
         try:
-            self.client.post_json("/play", {"audio_b64": base64.b64encode(cue_wav(kind)).decode()},
-                                  timeout=10)
-        except BridgeError:
-            pass
+            res = self.client.post_json("/play", {"audio_b64": base64.b64encode(cue_wav(kind)).decode()},
+                                        timeout=10)
+            if kind != "pulse":
+                trace("son", nom=kind, sortie=(res or {}).get("audio_route"))
+        except BridgeError as e:
+            trace("son", nom=kind, panne=e.code)
 
     @property
     def wants_audio(self) -> bool:

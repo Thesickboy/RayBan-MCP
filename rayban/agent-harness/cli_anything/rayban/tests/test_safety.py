@@ -476,3 +476,57 @@ def test_fixed_phrases_are_made_once(monkeypatch, tmp_path):
     ref.write_bytes(b"autre voix")
     voice.synthesize("Je m'en occupe.", "server:http://127.0.0.1:1")
     assert len(made) == 6  # même nom de fichier, voix réenregistrée
+
+
+# -- savoir qu'on est entendu -------------------------------------------------------------------------------
+
+class PlayClient:
+    def __init__(self, fail=False):
+        self.played, self.fail = [], fail
+
+    def listen_phrase(self, *a, **k):
+        return {"transcript": "", **WAV}
+
+    def post_json(self, path, body, timeout=None):
+        if self.fail:
+            raise BridgeError("unreachable", "coupé")
+        self.played.append(base64.b64decode(body["audio_b64"]))
+        return {"audio_route": "glasses"}
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("Claude, quelle heure est-il ?", "wake"), ("Laude, quelle heure est-il ?", "unsure"),
+    ("Tu connais Claude ?", "unsure"), ("On mange à quelle heure ce soir ?", None)])
+def test_a_sound_tells_whether_the_name_was_heard(checked, text, kind):
+    checked.setattr(speaker, "is_user", lambda wav, th: (True, 0.6))
+    checked.setattr(stt, "transcribe", lambda *a: text)
+    client = PlayClient()
+    glasses(client)._wake_on_pc()
+    assert client.played == ([talk.cue_wav(kind)] if kind else [])
+
+
+def test_no_doubt_sound_without_voice_check(monkeypatch):
+    monkeypatch.setattr(stt, "speech_seconds", lambda wav: 1)
+    monkeypatch.setattr(stt, "transcribe", lambda *a: "Tu connais Claude ?")
+    client = PlayClient()
+    talk.GlassesIO(client, "fr-FR", stt_spec="whisper")._wake_on_pc()
+    assert client.played == []  # ce pourrait être la télé
+
+
+def test_log_says_if_name_and_sound_worked(checked, monkeypatch, tmp_path):
+    monkeypatch.setenv("RAYBAN_CONFIG", str(tmp_path / "config.json"))
+    checked.setattr(speaker, "is_user", lambda wav, th: (True, 0.6))
+    checked.setattr(stt, "transcribe", lambda *a: "Claude, quelle heure est-il ?")
+    glasses(PlayClient())._wake_on_pc()
+    glasses(PlayClient(fail=True))._wake_on_pc()
+    text = (tmp_path / "talk.log").read_text(encoding="utf-8")
+    assert "reveil nom=True" in text and "sortie=glasses" in text and "panne=unreachable" in text
+    assert "heure" not in text
+
+
+def test_question_carries_the_time():
+    from datetime import datetime
+
+    from cli_anything.rayban.core.agent import now_text
+    assert now_text(datetime(2027, 1, 3, 9, 5)) == "dimanche 03/01/2027, 09:05"
+    assert ClaudeAgentBrain("fr-FR")._dated("Salut").endswith("] Salut")

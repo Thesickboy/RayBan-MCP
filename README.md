@@ -413,6 +413,10 @@ confirms it heard you, and your request is transcribed on the computer by Whispe
 (`pip install faster-whisper`; NVIDIA GPU if available, otherwise CPU), which gets names and
 numbers right far more often. `config set --stt iphone` keeps the iPhone transcription instead.
 
+**Sounds.** Three rising notes: "Claude" was heard, go ahead. Two low notes: it is your voice but the
+name is unclear, say "Claude" again (only with `voice_check`). Two falling notes: thinking. Run `talk`
+in a normal terminal, not as administrator: otherwise your other sessions cannot answer it.
+
 **Only your voice.** `pip install sherpa-onnx`, then `cli-anything-rayban voice enroll` (say four
 sentences in the glasses): talk then ignores sentences spoken by someone else, a TV or a video.
 Everything stays on the computer. `config set --voice-threshold 0.55` is stricter,

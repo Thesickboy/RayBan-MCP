@@ -277,6 +277,11 @@ PC par Whisper (`pip install faster-whisper` ; carte NVIDIA si elle est là, sin
 plus fiable pour les noms et les nombres. `config set --stt iphone` garde la transcription de
 l'iPhone.
 
+**Les petits sons.** Trois notes montantes : « Claude » entendu, parle. Deux notes graves : c'est ta
+voix, mais le nom n'est pas sûr, redis « Claude » (seulement avec `voice_check`). Deux notes
+descendantes : il réfléchit. Lance `talk` dans un terminal normal, pas en administrateur : sinon tes
+autres sessions ne peuvent pas lui répondre.
+
 **Seulement ta voix.** `pip install sherpa-onnx`, puis `cli-anything-rayban voice enroll` (dis
 quatre phrases dans les lunettes) : talk ignore ensuite les phrases dites par quelqu'un d'autre, une
 télé ou une vidéo. Tout reste sur le PC. `config set --voice-threshold 0.55` est plus strict,
